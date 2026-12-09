@@ -1,0 +1,71 @@
+import { z } from 'zod';
+
+/**
+ * Environment configuration, validated once at startup. Secrets come only from the
+ * environment (or an env file the operator controls) and are never hardcoded.
+ */
+const bool = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1');
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  HOST: z.string().default('0.0.0.0'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  /** Comma-separated origins allowed for browser clients. Electron uses a custom scheme. */
+  CORS_ORIGINS: z.string().default(''),
+  /** Number of reverse proxies (Nginx) in front of the API, for correct client IPs. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+
+  DB_HOST: z.string().min(1),
+  DB_PORT: z.coerce.number().int().default(3306),
+  DB_USER: z.string().min(1),
+  DB_PASSWORD: z.string().min(1),
+  DB_NAME: z
+    .string()
+    .regex(/^[A-Za-z0-9_]+$/, 'DB_NAME may only contain letters, digits and underscores'),
+  DB_POOL_SIZE: z.coerce.number().int().min(1).max(200).default(10),
+  DB_SSL: bool.default(false),
+
+  /** 32-byte key (base64) used to encrypt mailbox secrets and secret settings at rest. */
+  NEXTICKET_ENCRYPTION_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
+  /** HMAC secret for access tokens (>= 32 bytes of entropy). */
+  JWT_ACCESS_SECRET: z.string().min(43, 'use at least 32 random bytes (base64)'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
+
+  STORAGE_DIR: z.string().default('./storage'),
+  BACKUP_DIR: z.string().default('./backups'),
+  /** Disable background workers (e.g. for a pure API replica or in tests). */
+  WORKERS_ENABLED: bool.default(true),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+export class ConfigError extends Error {
+  constructor(public readonly issues: string[]) {
+    super(`Invalid configuration:\n  - ${issues.join('\n  - ')}`);
+    this.name = 'ConfigError';
+  }
+}
+
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const result = EnvSchema.safeParse(source);
+  if (!result.success) {
+    // Report which keys are wrong without echoing their values (they may be secrets).
+    throw new ConfigError(
+      result.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
+    );
+  }
+  return result.data;
+}
+
+let cached: Env | undefined;
+
+export function loadEnv(): Env {
+  cached ??= parseEnv(process.env);
+  return cached;
+}
