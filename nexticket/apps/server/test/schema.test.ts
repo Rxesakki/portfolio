@@ -255,8 +255,8 @@ describe('integrity constraints', () => {
 describe('ticket numbering', () => {
   it('allocates unique, consecutive numbers under concurrency', async () => {
     const year = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date());
-    const [before] = await pool.query<RowDataPacket[]>('SELECT last_value FROM ticket_sequences WHERE seq_year = ?', [year]);
-    const start = Number(before[0]?.last_value ?? 0);
+    const [before] = await pool.query<RowDataPacket[]>('SELECT last_number FROM ticket_sequences WHERE seq_year = ?', [year]);
+    const start = Number(before[0]?.last_number ?? 0);
 
     const ids = await Promise.all(Array.from({ length: 40 }, () => insertTicket()));
     const [rows] = await pool.query<RowDataPacket[]>(
@@ -273,8 +273,8 @@ describe('ticket numbering', () => {
   it('releases the number when ticket creation rolls back', async () => {
     const year = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', year: 'numeric' }).format(new Date());
     const read = async () => {
-      const [r] = await pool.query<RowDataPacket[]>('SELECT last_value FROM ticket_sequences WHERE seq_year = ?', [year]);
-      return Number(r[0]!.last_value);
+      const [r] = await pool.query<RowDataPacket[]>('SELECT last_number FROM ticket_sequences WHERE seq_year = ?', [year]);
+      return Number(r[0]!.last_number);
     };
     const before = await read();
     await expect(

@@ -2,7 +2,7 @@
 
 Enterprise IT service desk that turns Outlook (Microsoft 365) support emails into tickets. It has Super Admin, IT Engineer and Normal User roles, central MySQL storage, analytics, SLA tracking and automated monthly reports.
 
-**Status:** Phase 1 of 12. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Status:** Phase 1 of 12 complete. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## Layout
 
@@ -21,7 +21,7 @@ Requires Node 20.11+ and MySQL 8 (or Docker).
 npm install
 npm run typecheck
 npm run test:unit                 # no database needed
-npm run db:test:up && npm test    # full suite with a throwaway MySQL in Docker
+npm test                          # full suite: needs TEST_DB_* (see docs/DATABASE.md)
 
 cp apps/server/.env.example apps/server/.env   # fill in DB + secrets
 npm run db:migrate

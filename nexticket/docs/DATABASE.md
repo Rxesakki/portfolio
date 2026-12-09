@@ -44,10 +44,26 @@ The Super Admin can change all of these values. Targets are measured in business
 
 The integration suite (`apps/server/test/schema.test.ts`) needs a disposable MySQL 8. For each test file it creates and drops its own `nexticket_test_*` database, so it never touches real data.
 
-```bash
-# Option A: Docker on any machine
-npm run db:test:up && npm test && npm run db:test:down
+MySQL 8's default `caching_sha2_password` login will not send a password over plain TCP, so the tests connect over TLS. They verify the server against its CA, with the hostname check off because MySQL's auto-generated certificates don't name the host. This is the same code path the API uses (`DB_SSL`, `DB_SSL_CA`, `DB_SSL_VERIFY_HOSTNAME`).
 
-# Option B: any MySQL 8 you control (use an account allowed to CREATE/DROP databases)
-TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=3306 TEST_DB_USER=root TEST_DB_PASSWORD=... npm test
+The test account only needs rights on its own databases:
+
+```sql
+CREATE USER 'nexticket_test'@'127.0.0.1' IDENTIFIED BY '<random>';
+GRANT ALL PRIVILEGES ON `nexticket\_test\_%`.* TO 'nexticket_test'@'127.0.0.1';
 ```
+
+```bash
+# Any MySQL 8 you control (copy its /var/lib/mysql/ca.pem locally first)
+export TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=3307 TEST_DB_USER=nexticket_test TEST_DB_PASSWORD=...
+export TEST_DB_SSL=true TEST_DB_SSL_CA=/path/to/ca.pem
+npm test
+
+# Docker
+npm run db:test:up
+docker cp nexticket-mysql-test:/var/lib/mysql/ca.pem ./mysql-test-ca.pem
+TEST_DB_SSL=true TEST_DB_SSL_CA=./mysql-test-ca.pem npm test
+npm run db:test:down
+```
+
+On the development PC the test server is MySQL 8.0.46 inside the `Ubuntu-24.04` WSL distro. It listens on 127.0.0.1:3307 only. WSL stops the distro when no process is running in it, so keep a session open (for example `wsl -d Ubuntu-24.04 -u root -- bash -c "service mysql start; sleep infinity"`) while testing.

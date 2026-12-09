@@ -15,15 +15,19 @@ export function ticketYear(at: Date, timeZone: string = DISPLAY_TIMEZONE): numbe
  */
 export async function allocateTicketNumber(conn: PoolConnection, at: Date): Promise<string> {
   const year = ticketYear(at);
-  await conn.query('INSERT IGNORE INTO ticket_sequences (seq_year, last_value) VALUES (?, 0)', [year]);
-  const [upd] = await conn.query<ResultSetHeader>(
-    'UPDATE ticket_sequences SET last_value = last_value + 1 WHERE seq_year = ?',
+  // One statement that takes the row's exclusive lock straight away. (INSERT IGNORE followed
+  // by UPDATE deadlocks under concurrency: every transaction holds a shared lock from the
+  // duplicate-key check and then waits for the others to release it before upgrading.)
+  const [upsert] = await conn.query<ResultSetHeader>(
+    `INSERT INTO ticket_sequences (seq_year, last_number) VALUES (?, 1)
+     ON DUPLICATE KEY UPDATE last_number = last_number + 1`,
     [year],
   );
-  if (upd.affectedRows !== 1) throw new Error(`Ticket sequence row for ${year} missing`);
+  if (upsert.affectedRows < 1) throw new Error(`Could not advance ticket sequence for ${year}`);
+  // Reads our own uncommitted value; the row stays locked until the transaction ends.
   const [rows] = await conn.query<RowDataPacket[]>(
-    'SELECT last_value FROM ticket_sequences WHERE seq_year = ?',
+    'SELECT last_number FROM ticket_sequences WHERE seq_year = ?',
     [year],
   );
-  return formatTicketNumber(year, Number(rows[0]!.last_value));
+  return formatTicketNumber(year, Number(rows[0]!.last_number));
 }

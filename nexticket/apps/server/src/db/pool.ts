@@ -1,10 +1,30 @@
+import { readFileSync } from 'node:fs';
 import mysql, { type Pool, type PoolConnection, type PoolOptions } from 'mysql2/promise';
 import type { Env } from '../config/env.js';
 
 export type DbConfig = Pick<
   Env,
   'DB_HOST' | 'DB_PORT' | 'DB_USER' | 'DB_PASSWORD' | 'DB_NAME' | 'DB_POOL_SIZE' | 'DB_SSL'
->;
+> &
+  Partial<Pick<Env, 'DB_SSL_CA' | 'DB_SSL_VERIFY_HOSTNAME'>>;
+
+/**
+ * TLS settings for MySQL. The server certificate is always verified against a CA: either
+ * DB_SSL_CA (e.g. the server's own ca.pem) or the system trust store. MySQL's auto-generated
+ * certificates don't name the host, so with a private CA the hostname check can be turned off
+ * (DB_SSL_VERIFY_HOSTNAME=false). The chain is still verified, so a different key is rejected.
+ *
+ * TLS also matters for login: MySQL 8's default caching_sha2_password plugin refuses to send
+ * a password over an unencrypted connection unless the server's RSA key is pinned.
+ */
+export function sslOptions(cfg: DbConfig): PoolOptions['ssl'] | undefined {
+  if (!cfg.DB_SSL) return undefined;
+  return {
+    rejectUnauthorized: true,
+    ...(cfg.DB_SSL_CA ? { ca: readFileSync(cfg.DB_SSL_CA, 'utf8') } : {}),
+    ...(cfg.DB_SSL_VERIFY_HOSTNAME === false ? { checkServerIdentity: () => undefined } : {}),
+  } as PoolOptions['ssl'];
+}
 
 export function poolOptions(cfg: DbConfig, overrides: Partial<PoolOptions> = {}): PoolOptions {
   return {
@@ -27,7 +47,7 @@ export function poolOptions(cfg: DbConfig, overrides: Partial<PoolOptions> = {})
     // Prepared/escaped values only. multipleStatements stays off for the app pool;
     // only the migration runner opens a dedicated multi-statement connection.
     multipleStatements: false,
-    ...(cfg.DB_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+    ...(cfg.DB_SSL ? { ssl: sslOptions(cfg) } : {}),
     ...overrides,
   };
 }

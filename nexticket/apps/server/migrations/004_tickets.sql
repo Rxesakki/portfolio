@@ -5,7 +5,7 @@
 -- (row lock on the year), so numbers are unique and gap-free even under concurrency.
 CREATE TABLE ticket_sequences (
   seq_year      SMALLINT UNSIGNED NOT NULL,
-  last_value    INT UNSIGNED      NOT NULL DEFAULT 0,
+  last_number    INT UNSIGNED      NOT NULL DEFAULT 0,
   PRIMARY KEY (seq_year)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 

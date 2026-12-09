@@ -27,6 +27,10 @@ const EnvSchema = z.object({
     .regex(/^[A-Za-z0-9_]+$/, 'DB_NAME may only contain letters, digits and underscores'),
   DB_POOL_SIZE: z.coerce.number().int().min(1).max(200).default(10),
   DB_SSL: bool.default(false),
+  /** PEM file of the CA that signed the MySQL server certificate (optional with DB_SSL). */
+  DB_SSL_CA: z.string().min(1).optional(),
+  /** Set false only with a private DB_SSL_CA whose certs don't name the host (MySQL auto-generated certs). */
+  DB_SSL_VERIFY_HOSTNAME: bool.default(true),
 
   /** 32-byte key (base64) used to encrypt mailbox secrets and secret settings at rest. */
   NEXTICKET_ENCRYPTION_KEY: z

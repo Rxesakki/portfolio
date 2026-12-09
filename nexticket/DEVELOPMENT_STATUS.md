@@ -1,14 +1,14 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-09
-**Current phase:** Phase 1 (structure, architecture, database). Code is complete; database verification is pending.
+**Current phase:** Phase 1 complete ✅. Next: Phase 2 (authentication, users, roles, permissions).
 
 ## Phase tracker
 
 | Phase | Scope | Status |
 |------:|-------|--------|
-| 1 | Project structure, architecture, database | 🟡 Code done, unit-tested; **MySQL integration tests not yet run** |
-| 2 | Authentication, users, roles, permissions | ⬜ Not started |
+| 1 | Project structure, architecture, database | ✅ Complete, verified against MySQL 8.0.46 |
+| 2 | Authentication, users, roles, permissions | ⬜ Next |
 | 3 | Backend API and database integration | ⬜ Not started |
 | 4 | Outlook integration and email sync | ⬜ Not started |
 | 5 | Automatic ticket generation | ⬜ Not started |
@@ -26,27 +26,30 @@
 - `packages/shared`: roles, user and ticket statuses (with allowed transitions), priorities, 12 categories, the permission catalogue with default role grants, and the `TKT-YYYY-NNNNNN` formatter and parser.
 - MySQL schema in 8 migrations: all 26 required tables plus supporting tables (`sla_policies`, `business_calendars`, `business_hours`, `holidays`, `engineer_categories`, `email_filter_rules`, `inbound_emails`, `ticket_sequences`, `report_delivery_logs`, `job_locks`, `job_runs`, `backup_history`). See `docs/DATABASE.md`.
 - Migration runner with checksums, a named lock, and detection of edited or out-of-order migrations. It ships as `dist/cli/migrate.js`.
-- Server skeleton: validated env config (exits with code 78 and names the bad keys without printing their values), mysql2 pool pinned to UTC, `withTransaction`, transaction-safe ticket-number allocation, pino logger with secret redaction, Helmet, CORS allow-list, request ids, a safe error handler, `/api/health/live` and `/api/health/ready`, and graceful shutdown.
+- Server skeleton: validated env config (exits with code 78 and names the bad keys without printing their values), mysql2 pool pinned to UTC, verified TLS to MySQL with a CA file, `withTransaction`, deadlock-free ticket-number allocation, pino logger with secret redaction, Helmet, CORS allow-list, request ids, a safe error handler, `/api/health/live` and `/api/health/ready`, and graceful shutdown.
 
-## Test results
+## Test results (2026-12-09)
 
 | Suite | Result | Notes |
 |-------|--------|-------|
-| `npm run typecheck` | ✅ pass | shared + server |
-| `npm run build` | ✅ pass | |
-| `test/unit.test.ts` | ✅ 12/12 pass | ticket numbers, IST year boundary, status transitions, role-permission rules, env validation |
-| Built-server smoke test (no DB) | ✅ pass | `/live` 200, `/ready` 503 `not_ready`, unknown route 404, malformed JSON 400 without internals, missing config exits 78 |
-| `test/schema.test.ts` (MySQL) | ⏳ **NOT RUN** | No MySQL was available on the dev machine (see Current issues). It covers: all tables created, InnoDB/utf8mb4, idempotent re-run, tamper detection, ENUM sync, permission seed equals catalogue, role grants, SLA seeds, no seeded people, report schedule defaults, UTC sessions, FKs, unique constraints, CHECK constraints, 40 concurrent ticket numbers unique and consecutive, rollback releases the number, readiness endpoint |
+| `npm run typecheck` / `npm run build` | ✅ pass | |
+| `test/unit.test.ts` | ✅ 12/12 | ticket numbers, IST year boundary, status transitions, role-permission rules, env validation |
+| `test/schema.test.ts` on MySQL 8.0.46 over TLS | ✅ 20/20, 3 runs in a row | all 26 tables, InnoDB/utf8mb4, idempotent re-run, tamper detection, ENUM sync, permission seed equals catalogue, role grants, SLA seeds, no seeded people, report defaults, UTC sessions, FKs, unique and CHECK constraints, 40 concurrent ticket numbers unique and consecutive, rollback releases the number, readiness endpoint |
+| Migration CLI on a scratch database | ✅ | `db:migrate` applied 8, `db:status` all applied, built `dist/cli/migrate.js` reports up to date |
+| Built-server smoke test (no DB) | ✅ | `/live` 200, `/ready` 503, unknown route 404, malformed JSON 400 without internals, missing config exits 78 |
 
-Phase 1 is **not** complete until `schema.test.ts` passes against a real MySQL 8.
+### Bugs found and fixed by the database tests
+
+1. `ticket_sequences.last_value` is a reserved word in MySQL 8 (window function), so migration 004 failed to parse. Renamed to `last_number`.
+2. Ticket-number allocation deadlocked under concurrent creation: `INSERT IGNORE` took a shared lock, then `UPDATE` waited to upgrade it. Replaced with a single `INSERT … ON DUPLICATE KEY UPDATE`, which takes the exclusive lock directly.
+3. MySQL 8's default `caching_sha2_password` refuses password login over non-TLS TCP. Added `DB_SSL_CA` and `DB_SSL_VERIFY_HOSTNAME`, so the API connects over TLS verified against the server CA. Production needs these settings too (see `.env.example`).
 
 ## Current issues
 
-1. **No MySQL for integration tests on the dev PC.** Docker Desktop crashes at startup (it cannot remove a stale `%LOCALAPPDATA%\Docker\run\dockerInference` socket file), and the `MySQL80` Windows service points at binaries that are no longer installed. To run the tests, either fix Docker and run `npm run db:test:up && npm test`, or point `TEST_DB_*` at any MySQL 8 you control (see `docs/DATABASE.md`).
-2. **Deployment target not finalised.** The owner will host it on the existing server fleet. Server choice and access are still to be confirmed before Phase 12.
-3. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed (see Next steps).
+1. **Deployment target not finalised.** The owner will host it on the existing server fleet. Server choice and SSH access are still to be confirmed before Phase 12.
+2. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed.
+3. Docker Desktop on the dev PC crashes at startup, so the Docker test path (`npm run db:test:up`) hasn't been exercised here. The WSL MySQL is used instead.
 
-## Next steps
+## Next phase (2)
 
-1. Run `schema.test.ts` against MySQL 8 and fix anything it finds, then mark Phase 1 ✅.
-2. Phase 2: first-time Super Admin setup (one-shot, then disabled), Argon2id hashing, access tokens plus rotating refresh tokens with reuse detection, lockout, password reset, the `authenticate` and `requirePermission` middleware, user and role management endpoints, audit logging, and tests for each role including unauthorized access attempts.
+First-time Super Admin setup (one-shot, then disabled), Argon2id hashing, access tokens plus rotating refresh tokens with reuse detection, lockout, password reset, the `authenticate` and `requirePermission` middleware (deny by default), user/role/engineer management endpoints, login history, audit logging, and tests for each role including unauthorized access attempts and session expiry.
