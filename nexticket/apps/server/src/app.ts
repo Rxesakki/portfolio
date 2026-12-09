@@ -3,19 +3,42 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type { Pool } from 'mysql2/promise';
 import type { Logger } from 'pino';
+import { SessionService } from './auth/sessions.js';
+import { TokenService } from './auth/tokens.js';
 import type { Env } from './config/env.js';
+import type { AppContext } from './context.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
+import { registerDepartmentRoutes, registerLogRoutes, registerRoleRoutes } from './routes/admin.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
+import { registerSetupRoutes } from './routes/setup.js';
+import { registerUserRoutes } from './routes/users.js';
+import { SecureRouter, type RouteRecord } from './security/access.js';
+import { SettingsService } from './services/settings.js';
 
-export interface AppDeps {
-  env: Pick<Env, 'CORS_ORIGINS' | 'TRUST_PROXY_HOPS' | 'NODE_ENV'>;
-  pool: Pool;
-  logger: Logger;
-  version: string;
+export type ContextEnv = AppContext['env'] & Pick<Env, 'JWT_ACCESS_SECRET' | 'ACCESS_TOKEN_TTL_SECONDS'>;
+
+export function buildContext(env: ContextEnv, pool: Pool, logger: Logger, version: string): AppContext {
+  return {
+    env,
+    pool,
+    logger,
+    version,
+    tokens: new TokenService(env.JWT_ACCESS_SECRET, env.ACCESS_TOKEN_TTL_SECONDS),
+    settings: new SettingsService(pool),
+  };
 }
 
-export function createApp({ env, pool, logger, version }: AppDeps): Express {
+export interface BuiltApp {
+  app: Express;
+  /** Every API route with its declared access rule (used by tests and docs). */
+  routes: RouteRecord[];
+  sessions: SessionService;
+}
+
+export function createApp(ctx: AppContext): BuiltApp {
+  const { env, pool, logger, version } = ctx;
   const app = express();
 
   app.disable('x-powered-by');
@@ -40,15 +63,39 @@ export function createApp({ env, pool, logger, version }: AppDeps): Express {
       maxAge: 600,
     }),
   );
-
   app.use(express.json({ limit: '1mb' }));
+  // Responses carry personal data and tokens; never let proxies or the client cache them.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   app.use('/api/health', healthRouter(pool, version));
 
-  // Feature routers (auth, users, tickets, ...) are mounted here in later phases. Each one
-  // applies authenticate + requirePermission explicitly; nothing is reachable by default.
+  const sessions = new SessionService(pool, env.REFRESH_TOKEN_TTL_DAYS);
+  const mount = (path: string, register: (r: SecureRouter) => void): SecureRouter => {
+    const r = new SecureRouter(ctx, sessions, `/api${path}`);
+    register(r);
+    app.use(`/api${path}`, r.router);
+    return r;
+  };
+
+  // Every feature router is a SecureRouter: each route declares its access rule.
+  const routers = [
+    mount('/setup', (r) => registerSetupRoutes(r, ctx)),
+    mount('/auth', (r) => registerAuthRoutes(r, ctx, sessions)),
+    mount('/users', (r) => registerUserRoutes(r, ctx, sessions)),
+    mount('/roles', (r) => registerRoleRoutes(r, ctx)),
+    mount('/departments', (r) => registerDepartmentRoutes(r, ctx)),
+  ];
+  const loginHistory = new SecureRouter(ctx, sessions, '/api/login-history');
+  const audit = new SecureRouter(ctx, sessions, '/api/audit-logs');
+  registerLogRoutes(loginHistory, audit, ctx);
+  app.use('/api/login-history', loginHistory.router);
+  app.use('/api/audit-logs', audit.router);
+  routers.push(loginHistory, audit);
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));
-  return app;
+  return { app, routes: routers.flatMap((r) => r.routes), sessions };
 }

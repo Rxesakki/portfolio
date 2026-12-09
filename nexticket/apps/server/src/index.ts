@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { createServer } from 'node:http';
-import { createApp } from './app.js';
+import { buildContext, createApp } from './app.js';
 import { ConfigError, loadEnv } from './config/env.js';
 import { createPool } from './db/pool.js';
 import { createLogger } from './lib/logger.js';
@@ -21,7 +21,7 @@ async function main(): Promise<void> {
 
   const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
   const pool = createPool(env);
-  const app = createApp({ env, pool, logger, version: VERSION });
+  const { app } = createApp(buildContext(env, pool, logger, VERSION));
   const server = createServer(app);
 
   server.listen(env.PORT, env.HOST, () => {

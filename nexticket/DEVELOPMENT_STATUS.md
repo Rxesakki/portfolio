@@ -1,15 +1,15 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-09
-**Current phase:** Phase 1 complete ✅. Next: Phase 2 (authentication, users, roles, permissions).
+**Current phase:** Phase 2 complete ✅. Next: Phase 3 (backend API and database integration for tickets).
 
 ## Phase tracker
 
 | Phase | Scope | Status |
 |------:|-------|--------|
-| 1 | Project structure, architecture, database | ✅ Complete, verified against MySQL 8.0.46 |
-| 2 | Authentication, users, roles, permissions | ⬜ Next |
-| 3 | Backend API and database integration | ⬜ Not started |
+| 1 | Project structure, architecture, database | ✅ Complete, verified on MySQL 8.0.46 |
+| 2 | Authentication, users, roles, permissions | ✅ Complete, verified on MySQL 8.0.46 |
+| 3 | Backend API and database integration | ⬜ Next |
 | 4 | Outlook integration and email sync | ⬜ Not started |
 | 5 | Automatic ticket generation | ⬜ Not started |
 | 6 | Ticket management and email replies | ⬜ Not started |
@@ -20,36 +20,50 @@
 | 11 | Security testing and QA | ⬜ Not started |
 | 12 | Windows EXE packaging and Ubuntu deployment | ⬜ Not started |
 
-## Phase 1: what exists
+## Phase 1: database and skeleton
 
-- npm-workspace monorepo: `packages/shared`, `apps/server`. The portfolio site at the repo root is untouched, apart from excluding `nexticket/` from its `tsconfig.json` and ESLint config so its build ignores this folder.
-- `packages/shared`: roles, user and ticket statuses (with allowed transitions), priorities, 12 categories, the permission catalogue with default role grants, and the `TKT-YYYY-NNNNNN` formatter and parser.
-- MySQL schema in 8 migrations: all 26 required tables plus supporting tables (`sla_policies`, `business_calendars`, `business_hours`, `holidays`, `engineer_categories`, `email_filter_rules`, `inbound_emails`, `ticket_sequences`, `report_delivery_logs`, `job_locks`, `job_runs`, `backup_history`). See `docs/DATABASE.md`.
-- Migration runner with checksums, a named lock, and detection of edited or out-of-order migrations. It ships as `dist/cli/migrate.js`.
-- Server skeleton: validated env config (exits with code 78 and names the bad keys without printing their values), mysql2 pool pinned to UTC, verified TLS to MySQL with a CA file, `withTransaction`, deadlock-free ticket-number allocation, pino logger with secret redaction, Helmet, CORS allow-list, request ids, a safe error handler, `/api/health/live` and `/api/health/ready`, and graceful shutdown.
+- npm-workspace monorepo: `packages/shared`, `apps/server`. The portfolio site at the repo root is untouched, apart from excluding `nexticket/` from its `tsconfig.json` and ESLint config.
+- 8 SQL migrations: all 26 required tables plus supporting tables (see `docs/DATABASE.md`).
+- Migration runner with checksums, a named lock and tamper detection; ships as `dist/cli/migrate.js`.
+- Server skeleton: validated env, UTC-pinned pool, verified TLS to MySQL, transaction-safe and deadlock-free ticket numbering, redacting logger, health probes, safe errors, graceful shutdown.
 
-## Test results (2026-12-09)
+## Phase 2: authentication, users and RBAC
 
-| Suite | Result | Notes |
-|-------|--------|-------|
-| `npm run typecheck` / `npm run build` | ✅ pass | |
-| `test/unit.test.ts` | ✅ 12/12 | ticket numbers, IST year boundary, status transitions, role-permission rules, env validation |
-| `test/schema.test.ts` on MySQL 8.0.46 over TLS | ✅ 20/20, 3 runs in a row | all 26 tables, InnoDB/utf8mb4, idempotent re-run, tamper detection, ENUM sync, permission seed equals catalogue, role grants, SLA seeds, no seeded people, report defaults, UTC sessions, FKs, unique and CHECK constraints, 40 concurrent ticket numbers unique and consecutive, rollback releases the number, readiness endpoint |
-| Migration CLI on a scratch database | ✅ | `db:migrate` applied 8, `db:status` all applied, built `dist/cli/migrate.js` reports up to date |
-| Built-server smoke test (no DB) | ✅ | `/live` 200, `/ready` 503, unknown route 404, malformed JSON 400 without internals, missing config exits 78 |
+See `docs/AUTH_AND_USERS_API.md` for the full endpoint list and security model. Summary:
 
-### Bugs found and fixed by the database tests
+- First-time setup (Module 09): creates one protected Super Admin, requires `NEXTICKET_SETUP_TOKEN` (mandatory in production), is race-safe, and is disabled (404) afterwards.
+- Login: Argon2id, username or email, the same response and timing for unknown users and wrong passwords, lockout after 5 failures for 15 minutes (configurable), rate limit per IP + account, full login history.
+- Tokens: 15-minute access JWT plus a rotating 14-day refresh token stored hashed. Replaying an old token revokes the whole session. Logout, logout-all, and a list of active sessions.
+- Permissions are checked on every request from the database (deny by default via `SecureRouter`), so deactivation, role changes and role-permission edits apply immediately.
+- Password change (signs out other devices), forced change for admin-set passwords, admin reset link or temporary password, invitations.
+- User management (Module 08): create, edit, activate, deactivate, soft delete, unlock, change role, engineer profile (skills, categories, workload cap, availability), login history and activity per user, departments, and role-permission configuration (Super Admin role fixed).
+- Protections: the initial Super Admin can't be deleted, deactivated or demoted. Admins can't lock themselves out. At least one active Super Admin must remain.
+- Audit log of every administrative change, login security event and denied access attempt, with secret fields redacted.
 
-1. `ticket_sequences.last_value` is a reserved word in MySQL 8 (window function), so migration 004 failed to parse. Renamed to `last_number`.
-2. Ticket-number allocation deadlocked under concurrent creation: `INSERT IGNORE` took a shared lock, then `UPDATE` waited to upgrade it. Replaced with a single `INSERT … ON DUPLICATE KEY UPDATE`, which takes the exclusive lock directly.
-3. MySQL 8's default `caching_sha2_password` refuses password login over non-TLS TCP. Added `DB_SSL_CA` and `DB_SSL_VERIFY_HOSTNAME`, so the API connects over TLS verified against the server CA. Production needs these settings too (see `.env.example`).
+## Test results (2026-12-09, MySQL 8.0.46 in WSL over verified TLS)
 
-## Current issues
+| Suite | Result | Covers |
+|-------|--------|--------|
+| `npm run typecheck` / `npm run build` | ✅ | |
+| `test/unit.test.ts` | ✅ 15/15 | ticket numbers, IST year, transitions, role defaults, env validation (incl. production setup token), password policy, Argon2id |
+| `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints, concurrent ticket numbering |
+| `test/auth.test.ts` | ✅ 32/32 | setup (token, weak password, race, disabled after); login (case-insensitive, no enumeration, history, rate limit); token attacks (malformed, tampered, foreign key, `alg:none`, expired); each role's allowed and forbidden endpoints; forced password change; denied-access auditing; live permission and role changes; deactivation cuts existing sessions; protected admin and self-lockout rules; refresh rotation and replay detection; logout, logout-all, expiry; password change signs out other devices; hashed token storage; lockout and unlock; invitations, reset links and temporary passwords; soft delete; exact public route list; 401 on every protected route without a token; no hashes in responses |
+| Mutation check | ✅ | Disabling the permission check made 5 auth tests fail, so the suite really guards authorization |
+| End-to-end on the built server | ✅ | migrate, then `/setup`, `/auth/login`, `/auth/me` (42 perms), security headers, 401 without token, `/setup` 404 afterwards, no errors logged |
 
-1. **Deployment target not finalised.** The owner will host it on the existing server fleet. Server choice and SSH access are still to be confirmed before Phase 12.
+**Total: 67/67 tests passing.**
+
+### Bugs found and fixed by tests
+
+- Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+
+## Current issues / decisions pending
+
+1. **Deployment target**: the owner will host it on the existing server fleet. Server choice and SSH access are needed before Phase 12.
 2. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed.
-3. Docker Desktop on the dev PC crashes at startup, so the Docker test path (`npm run db:test:up`) hasn't been exercised here. The WSL MySQL is used instead.
+3. Docker Desktop on the dev PC crashes at startup, so tests use MySQL in the WSL `Ubuntu-24.04` distro (see `docs/DATABASE.md`).
+4. Self-service "forgot password" email waits for outbound mail (Phase 4). Admin-issued reset links work now.
 
-## Next phase (2)
+## Next phase (3)
 
-First-time Super Admin setup (one-shot, then disabled), Argon2id hashing, access tokens plus rotating refresh tokens with reuse detection, lockout, password reset, the `authenticate` and `requirePermission` middleware (deny by default), user/role/engineer management endpoints, login history, audit logging, and tests for each role including unauthorized access attempts and session expiry.
+Ticket API on top of the schema: create (manual/portal) with transactional numbering, ticket_history on every change, list/search/filter with per-role visibility (all / assigned / own), detail view hiding internal notes and history from normal users, assignment and transfer rules, the status lifecycle with timestamps (work started, waiting reason and follow-up, completion with resolution notes and duration, reopen), priority and category changes, internal notes, and the category/priority catalogue endpoints. Attachments, email replies and SLA come in their own phases.

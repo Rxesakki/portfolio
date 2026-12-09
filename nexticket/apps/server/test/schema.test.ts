@@ -2,11 +2,11 @@ import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
-import { pino } from 'pino';
+
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, TICKET_STATUSES } from '@nexticket/shared';
-import { createApp } from '../src/app.js';
+import { buildTestApp } from './helpers/app.js';
 import { migrateUp, migrationStatus, MigrationError } from '../src/db/migrator.js';
 import { createPool, withTransaction } from '../src/db/pool.js';
 import { allocateTicketNumber } from '../src/db/ticket-sequence.js';
@@ -289,12 +289,7 @@ describe('ticket numbering', () => {
 
 describe('health endpoints', () => {
   it('reports ready with the schema version', async () => {
-    const app = createApp({
-      env: { CORS_ORIGINS: '', TRUST_PROXY_HOPS: 0, NODE_ENV: 'test' },
-      pool,
-      logger: pino({ level: 'silent' }),
-      version: 'test',
-    });
+    const { app } = buildTestApp(pool);
     const live = await request(app).get('/api/health/live');
     expect(live.status).toBe(200);
     const ready = await request(app).get('/api/health/ready');

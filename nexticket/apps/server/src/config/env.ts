@@ -41,10 +41,26 @@ const EnvSchema = z.object({
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
 
+  /**
+   * One-time secret required to create the first Super Admin (POST /api/setup). Stops anyone
+   * who reaches a fresh server before the administrator from claiming it. Required in production.
+   */
+  NEXTICKET_SETUP_TOKEN: z.string().min(24, 'use at least 24 random characters').optional(),
+  /** Login attempts allowed per client IP + identifier per minute (account lockout applies too). */
+  LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
+
   STORAGE_DIR: z.string().default('./storage'),
   BACKUP_DIR: z.string().default('./backups'),
   /** Disable background workers (e.g. for a pure API replica or in tests). */
   WORKERS_ENABLED: bool.default(true),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV === 'production' && !env.NEXTICKET_SETUP_TOKEN) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['NEXTICKET_SETUP_TOKEN'],
+      message: 'required in production (protects first-time Super Admin setup)',
+    });
+  }
 });
 
 export type Env = z.infer<typeof EnvSchema>;

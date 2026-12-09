@@ -8,6 +8,7 @@ import {
 } from '@nexticket/shared';
 import { ConfigError, parseEnv } from '../src/config/env.js';
 import { ticketYear } from '../src/db/ticket-sequence.js';
+import { hashPassword, needsRehash, passwordProblems, verifyPassword } from '../src/auth/passwords.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -82,6 +83,26 @@ describe('default role permissions', () => {
   });
 });
 
+describe('password policy and hashing', () => {
+  it('accepts strong passwords and explains weak ones', () => {
+    expect(passwordProblems('Harbor-Lantern-2026')).toEqual([]);
+    expect(passwordProblems('short1')).toContain('must be at least 12 characters');
+    expect(passwordProblems('onlyletterslong')).toContain('must contain a digit');
+    expect(passwordProblems('123456789012345')).toContain('must contain a letter');
+    expect(passwordProblems('Password12345')).toContain('is too common');
+    expect(passwordProblems('ravi.kumar-2026', { username: 'ravi.kumar' })).toContain('must not contain your username or email');
+    expect(passwordProblems('xx-jdoe-2026-yy', { email: 'jdoe@example.com' })).toContain('must not contain your username or email');
+  });
+  it('hashes with Argon2id and verifies', async () => {
+    const h = await hashPassword('Harbor-Lantern-2026');
+    expect(h).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+    expect(needsRehash(h)).toBe(false);
+    expect(await verifyPassword(h, 'Harbor-Lantern-2026')).toBe(true);
+    expect(await verifyPassword(h, 'harbor-lantern-2026')).toBe(false);
+    expect(await verifyPassword('not-a-hash', 'x')).toBe(false);
+  });
+});
+
 describe('environment validation', () => {
   it('accepts a complete configuration with defaults', () => {
     const env = parseEnv(validEnv);
@@ -99,6 +120,10 @@ describe('environment validation', () => {
       expect((err as Error).message).toContain('JWT_ACCESS_SECRET');
       expect((err as Error).message).not.toContain('super-secret-value');
     }
+  });
+  it('requires a setup token in production', () => {
+    expect(() => parseEnv({ ...validEnv, NODE_ENV: 'production' })).toThrow(/NEXTICKET_SETUP_TOKEN/);
+    expect(parseEnv({ ...validEnv, NODE_ENV: 'production', NEXTICKET_SETUP_TOKEN: 'x'.repeat(32) }).NODE_ENV).toBe('production');
   });
   it('rejects a short encryption key and unsafe database names', () => {
     expect(() => parseEnv({ ...validEnv, NEXTICKET_ENCRYPTION_KEY: 'c2hvcnQ=' })).toThrow(ConfigError);
