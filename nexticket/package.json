@@ -5,22 +5,24 @@
   "description": "NexTicket - Enterprise IT Service Desk (Outlook-to-ticket automation)",
   "workspaces": [
     "packages/shared",
-    "apps/server"
+    "apps/server",
+    "apps/web"
   ],
   "engines": {
     "node": ">=20.11"
   },
   "scripts": {
     "build:shared": "npm run build -w @nexticket/shared",
-    "build": "npm run build:shared && npm run build -w @nexticket/server",
-    "typecheck": "npm run build:shared && npm run typecheck -w @nexticket/server",
-    "test": "npm run build:shared && npm run test -w @nexticket/server",
+    "build": "npm run build:shared && npm run build -w @nexticket/server && npm run build -w @nexticket/web",
+    "typecheck": "npm run build:shared && npm run typecheck -w @nexticket/server && npm run typecheck -w @nexticket/web",
+    "test": "npm run build:shared && npm run test -w @nexticket/server && npm run test -w @nexticket/web",
     "test:unit": "npm run build:shared && npm run test:unit -w @nexticket/server",
     "db:migrate": "npm run db:migrate -w @nexticket/server",
     "db:status": "npm run db:status -w @nexticket/server",
     "dev:server": "npm run build:shared && npm run dev -w @nexticket/server",
     "db:test:up": "docker compose -f deploy/docker-compose.test.yml up -d --wait",
-    "db:test:down": "docker compose -f deploy/docker-compose.test.yml down -v"
+    "db:test:down": "docker compose -f deploy/docker-compose.test.yml down -v",
+    "dev:web": "npm run build:shared && npm run dev -w @nexticket/web"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

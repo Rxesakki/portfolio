@@ -25,6 +25,7 @@ import { AttachmentStore, extensionOf, safeFileName } from '../src/storage/attac
 import { outboundSubject } from '../src/routes/ticket-mail.js';
 import { sanitizeEmailHtml, textToHtml } from '../src/email/sanitize.js';
 import { attachmentProblem, executableContent } from '../src/storage/attachment-policy.js';
+import { addDays, istToday, monthsEnding, resolveRange } from '../src/services/analytics.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -484,5 +485,42 @@ describe('attachment policy', () => {
     expect(executableContent(Buffer.from([0xcf, 0xfa, 0xed, 0xfe]))).toBe(true);
     expect(executableContent(Buffer.from('%PDF-1.7'))).toBe(false);
     expect(executableContent(Buffer.alloc(0))).toBe(false);
+  });
+});
+
+// --- Phase 7: analytics date ranges ----------------------------------------------------------
+
+describe('analytics date ranges (IST)', () => {
+  // 20:00 UTC on 12 Dec is 01:30 on 13 Dec in India.
+  const now = new Date('2026-12-12T20:00:00Z');
+  it('uses the IST calendar day', () => {
+    expect(istToday(now)).toBe('2026-12-13');
+    expect(addDays('2026-02-28', 1)).toBe('2026-03-01');
+    expect(addDays('2026-01-01', -1)).toBe('2025-12-31');
+  });
+  it('resolves every preset to inclusive IST dates and UTC instants', () => {
+    const r = (p: Parameters<typeof resolveRange>[0], c = {}) => {
+      const x = resolveRange(p, c, now);
+      return `${x.fromDate}..${x.toDate}/${x.days}`;
+    };
+    expect(r('today')).toBe('2026-12-13..2026-12-13/1');
+    expect(r('yesterday')).toBe('2026-12-12..2026-12-12/1');
+    expect(r('last7')).toBe('2026-12-07..2026-12-13/7');
+    expect(r('last30')).toBe('2026-11-14..2026-12-13/30');
+    expect(r('thisMonth')).toBe('2026-12-01..2026-12-13/13');
+    expect(r('prevMonth')).toBe('2026-11-01..2026-11-30/30');
+    expect(resolveRange('prevMonth', {}, new Date('2026-01-10T00:00:00Z')).fromDate).toBe('2025-12-01');
+    const t = resolveRange('today', {}, now);
+    expect(t.from.toISOString()).toBe('2026-12-12T18:30:00.000Z');
+    expect(t.to.toISOString()).toBe('2026-12-13T18:30:00.000Z');
+  });
+  it('validates custom ranges', () => {
+    expect(resolveRange('custom', { from: '2026-02-01', to: '2026-02-28' }, now).days).toBe(28);
+    expect(() => resolveRange('custom', {}, now)).toThrow(/needs from and to/);
+    expect(() => resolveRange('custom', { from: '2026-03-02', to: '2026-03-01' }, now)).toThrow(/on or before/);
+    expect(() => resolveRange('custom', { from: '2025-01-01', to: '2026-03-01' }, now)).toThrow(/366/);
+  });
+  it('lists the last months ending at a date', () => {
+    expect(monthsEnding('2026-02-15', 3)).toEqual(['2025-12', '2026-01', '2026-02']);
   });
 });

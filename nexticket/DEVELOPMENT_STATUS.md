@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-12
-**Current phase:** Phase 6 complete ✅ (Phases 4–6 verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 7 (dashboard and analytics).
+**Current phase:** Phase 7 complete ✅ (Phases 4–6 verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 8 (SLA and notifications).
 
 ## Phase tracker
 
@@ -13,8 +13,8 @@
 | 4 | Outlook integration and email sync | ✅ Complete against simulated Graph; real tenant pending |
 | 5 | Automatic ticket generation | ✅ Complete against simulated Graph; real tenant pending |
 | 6 | Ticket management and email replies | ✅ Complete against simulated Graph; real tenant pending |
-| 7 | Dashboard and analytics | ⬜ Next |
-| 8 | SLA and notifications | ⬜ Not started |
+| 7 | Dashboard and analytics (+ web app) | ✅ Complete, verified in the browser |
+| 8 | SLA and notifications | ⬜ Next |
 | 9 | Monthly reports and email scheduling | ⬜ Not started |
 | 10 | System monitoring and backup | ⬜ Not started |
 | 11 | Security testing and QA | ⬜ Not started |
@@ -85,26 +85,50 @@ See `docs/TICKETS_API.md` (email replies, view original, attachments). Summary:
 - `allowedActions` now also reports `replyByEmail` and `uploadAttachment`.
 - Migration 010 adds the reply link, sending mailbox and outbound attachment list to `ticket_messages`.
 
+## Phase 7: dashboard, analytics and the web app
+
+See `docs/DASHBOARD_ANALYTICS_UI.md`. Summary:
+
+- `GET /api/dashboard` with three layouts (Super Admin, IT engineer, normal user) covering every Module 10 figure, all from real records.
+- `GET /api/analytics` with all 14 Module 11 measures and the 7 date filters, in IST. It counts only tickets the caller can see, and requester statistics are for `analytics.view_all` only.
+- The web app (`apps/web`, React 19 + Tailwind 4 + React Router 8 + TanStack Query 5 + Recharts 3):
+  - sign in, first-time setup and forced password change;
+  - dashboard and analytics;
+  - ticket list with search and filters;
+  - ticket detail with status actions, assign/transfer, inline edits, conversation, internal notes, history, email replies (review dialog before sending, sandboxed preview, "view original") and file upload/download;
+  - light, dark and system themes; layout for phones and desktops.
+- Navigation and actions follow the user's permissions and the server's `allowedActions`.
+- Production builds carry a strict Content-Security-Policy. Tokens are never in `localStorage`.
+
 ## Test results (2026-12-12, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
 |-------|--------|--------|
-| `npm run typecheck` / `npm run build` | ✅ | |
-| `test/unit.test.ts` | ✅ 51/51 | Phases 1–5 units plus: outbound subjects (one RE/FW, token added once), sanitiser (styles filtered, javascript/data:text/protocol-relative removed, SVG/MathML/handlers dropped, safe data images kept), typed text escaped, attachment policy and executable detection |
-| `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints (now 10 migrations) |
-| `test/auth.test.ts` | ✅ 32/32 | as before; the 401 sweep covers the 9 new reply, original and attachment routes |
-| `test/tickets.test.ts` | ✅ 41/41 | as Phase 3 |
-| `test/email.test.ts` | ✅ 27/27 | as Phase 4 |
-| `test/email-tickets.test.ts` | ✅ 20/20 | as Phase 5 |
-| `test/ticket-mail.test.ts` | ✅ 28/28 | drafts send nothing; recipients, subject, escaping and quoting; requesters can't draft or see drafts; author/supervisor rule; no send without `confirm: true`; threaded reply on the original with approval and first response; no resend, edit or discard once sent; two simultaneous sends → one email; requesters see sent replies without Bcc; database refuses SENT without approval; reply all without own mailbox; forward; recipient validation; new email for non-email tickets; fallback when the original was deleted; the requester's answer threads back by subject token; Graph failure → FAILED, edit withdraws approval, confirmed resend; expired credentials without leaks; sanitised original (scripts, handlers, forms, frames, styles, trackers removed; inline image mapped; sandbox CSP); original visible only to people who can see the ticket; uploads (name cleaned, intact download, headers), refused types, disguised executables, empty files, wrong content type, configured size limit; internal files staff-only; other users 404; inline only for images; ticket files in replies with size and same-ticket checks; tampered file detected; infected file blocked; soft delete; no requester upload on completed tickets; integrity (sent ⇒ approved, nothing stuck queued, one history entry per send, files match rows) |
-| Mutation checks | ✅ | Phases 2–5 as before, plus twelve Phase 6 safeguards switched off one at a time, each caught: confirmation required, send-once guard, author/supervisor check, edit withdraws approval, own-mailbox recipient removal, octet-stream downloads (after adding a test that caught it), internal file hiding, checksum verification, infected block, executable sniffing, remote image blocking, outbound attachment size limit |
-| End-to-end on the built server | ✅ | background worker created the ticket from email; draft sent nothing; send without confirm → 400; confirmed send reached Graph as a threaded reply with the token subject; view original stripped the script and blocked the tracker image; upload and download byte-identical with a safe Content-Disposition; first response set; no errors and no secrets in the log |
+| `npm run typecheck` / `npm run build` | ✅ | shared, server and web; production web build with the CSP tag |
+| `apps/server` `test/unit.test.ts` | ✅ 55/55 | Phases 1–6 units plus IST date ranges for every preset (incl. year rollover), custom-range validation, month lists |
+| `apps/server` `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints |
+| `apps/server` `test/auth.test.ts` | ✅ 32/32 | as before; the 401 sweep covers `/api/dashboard` and `/api/analytics` |
+| `apps/server` `test/tickets.test.ts` | ✅ 41/41 | as Phase 3 |
+| `apps/server` `test/email.test.ts` | ✅ 27/27 | as Phase 4 |
+| `apps/server` `test/email-tickets.test.ts` | ✅ 20/20 | as Phase 5 |
+| `apps/server` `test/ticket-mail.test.ts` | ✅ 28/28 | as Phase 6 |
+| `apps/server` `test/analytics.test.ts` | ✅ 11/11 | fixed November 2025 data checked by hand: every dashboard figure for each role (requesters see only their own); daily/weekly/monthly volume in IST (a ticket at 19:00 UTC counts on the next IST day; weeks start Monday); distributions; engineer performance; average response and resolution; SLA compliance with and without SLA data; requester statistics hidden from engineers and normal users (403); open-ticket aging; growth against the previous period; presets and validation; analytics never count tickets the caller can't see |
+| `apps/web` | ✅ 13/13 | API client (one shared refresh for simultaneous requests, sign-out when refresh fails, no refresh for revoked sessions, error details, raw uploads, refresh token kept out of localStorage); navigation per role; badges always show their text; IST formatting and durations; sign-in error and redirect to first-time setup |
+| Mutation checks | ✅ | Phases 2–6 as before, plus six Phase 7 safeguards switched off one at a time, each caught: analytics visibility, requester statistics admin-only, requester dashboard scope, IST day bucketing, shared token refresh, permission-filtered navigation |
+| In the browser | ✅ | built API on a scratch database seeded through the API (40 tickets, test accounts), web app in the dev server: Super Admin dashboard and analytics (tooltips, table view, date ranges), dark mode, ticket list filters from URL, ticket detail actions (resume work, internal note, history with badges), "no mailbox" error, normal-user view (own tickets only, no analytics, other users' tickets not found, add information), engineer reply → review dialog → Send: exactly one email reached the simulated Microsoft server, "view original" in dark mode, phone layout; no console errors other than the deliberate failed requests; scratch database, storage and processes removed afterwards |
 
-**Total: 219/219 tests passing.**
+**Total: 247/247 tests passing (234 server, 13 web).**
 
 ### Bugs found and fixed by tests
 
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+- Phase 7 (found in the browser):
+  - In dark mode the email preview in the send dialog was blank: the dark colour scheme reached into the frame (white text on white). Email frames now declare their own light scheme.
+  - Month labels on the growth chart collided; axes now use short labels and drop colliding ones.
+  - Filter dropdowns stretched to full width.
+  - Chart tooltips said "1 tickets".
+  - Not-found pages offered a pointless "Try again".
+- Phase 7 (found by tests): the analytics fixture first placed an "open now" ticket inside the measured month; fixed tickets moved to 2025 so the test stays correct in any year.
 - Phase 6: a mutation check showed the "downloads are always octet-stream" rule wasn't really tested, because uploaded files default to that type anyway. A test on an inline image now covers it.
 - Phase 5 (found by its own tests):
   - The HTML converter turned the indentation between tags into blank lines. Source whitespace is now collapsed as a browser would, and only tags create line breaks.
@@ -122,7 +146,7 @@ See `docs/TICKETS_API.md` (email replies, view original, attachments). Summary:
 1. **Deployment target**: the owner will host it on the existing server fleet. Server choice and SSH access are needed before Phase 12.
 2. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed.
 3. Docker Desktop on the dev PC crashes at startup, so tests use MySQL in the WSL `Ubuntu-24.04` distro (see `docs/DATABASE.md`).
-4. Self-service "forgot password": outbound mail now works (Graph `sendMail`), but the email needs a link to a reset page, which comes with the UI. Admin-issued reset links work now.
+4. Self-service "forgot password": outbound mail works and the web app exists, but the reset page and the email sending it are not built yet (planned with the Users & Teams screens). Admin-issued reset links work now.
 5. ~~Unlinked tickets from people who get an account later~~ resolved in Phase 5: tickets are linked when the account is created or its email changes.
 6. `resolutionMinutes` is wall-clock time. Business-hours SLA time (calendar, holidays) is Phase 8, which fills `ticket_sla`.
 7. Malware scanning is not wired yet: every file is `scan_status = PENDING` (downloads allowed, INFECTED blocked). A scanner (e.g. ClamAV) comes with monitoring and security in Phases 10–11.
@@ -131,6 +155,12 @@ See `docs/TICKETS_API.md` (email replies, view original, attachments). Summary:
 10. Outbound attachments are limited to 3 MB per email (Graph's inline limit); larger files need Graph upload sessions (not yet).
 11. A reply stuck in QUEUED (server crashed between approval and Graph's answer) is not resent automatically, to avoid a double send. It shows as QUEUED and needs a manual decision (planned with monitoring, Phase 10).
 
-## Next phase (7)
+## Next phase (8)
 
-Premium dashboard and analytics (Modules 10, 11): the React + Tailwind + Recharts web UI shell (login, ticket queue and detail with the Phase 3–6 actions), and analytics endpoints for ticket volume, status and priority breakdowns, trends, response and resolution times, engineer workload and performance, all in IST and respecting permissions (`analytics.view_all` vs `analytics.view_engineering`).
+SLA and notifications (Modules 12, 13):
+- The SLA engine: business-hours targets from the calendar and holidays for first response and resolution; it fills `ticket_sla`, detects breaches and "approaching" warnings, and pauses or resumes per status.
+- SLA configuration (Super Admin): policies per priority, business hours, holidays.
+- The in-app notification centre: new ticket, assigned or reassigned, status changed, requester response, SLA approaching or breached, completed, reopened, report generated or failed.
+- Screens: an SLA settings page and the notification bell and centre in the web app.
+
+Later phases also add the remaining admin screens (Users & Teams, Email Management, Settings) alongside their features.

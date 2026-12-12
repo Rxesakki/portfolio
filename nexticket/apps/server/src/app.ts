@@ -16,6 +16,7 @@ import { GraphClient } from './email/graph-client.js';
 import { EmailProcessor } from './email/processor.js';
 import { EmailSyncService } from './email/sync.js';
 import { AttachmentStore } from './storage/attachment-store.js';
+import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
 import { SecretBox } from './security/secret-box.js';
@@ -118,6 +119,12 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/email-sync', (r) => registerEmailSyncRoutes(r, ctx)),
     mount('/email-filters', (r) => registerEmailFilterRoutes(r, ctx)),
   ];
+  const dash = new SecureRouter(ctx, sessions, '/api/dashboard');
+  const an = new SecureRouter(ctx, sessions, '/api/analytics');
+  registerAnalyticsRoutes(dash, an, ctx);
+  app.use('/api/dashboard', dash.router);
+  app.use('/api/analytics', an.router);
+  routers.push(dash, an);
   const loginHistory = new SecureRouter(ctx, sessions, '/api/login-history');
   const audit = new SecureRouter(ctx, sessions, '/api/audit-logs');
   registerLogRoutes(loginHistory, audit, ctx);
