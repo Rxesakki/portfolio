@@ -9,6 +9,12 @@ import {
 import { ConfigError, parseEnv } from '../src/config/env.js';
 import { ticketYear } from '../src/db/ticket-sequence.js';
 import { hashPassword, needsRehash, passwordProblems, verifyPassword } from '../src/auth/passwords.js';
+import type { RowDataPacket } from 'mysql2/promise';
+import type { PermissionCode, RoleCode } from '@nexticket/shared';
+import { categorize } from '../src/services/categorize.js';
+import { allowedActions, canSeeTicket, fulltextTerms, resolutionMinutes, statusChangeProblem, visibilityPredicate } from '../src/services/tickets.js';
+import type { AuthContext } from '../src/security/access.js';
+import { istDate, likeContains } from '../src/lib/validation.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -128,5 +134,110 @@ describe('environment validation', () => {
   it('rejects a short encryption key and unsafe database names', () => {
     expect(() => parseEnv({ ...validEnv, NEXTICKET_ENCRYPTION_KEY: 'c2hvcnQ=' })).toThrow(ConfigError);
     expect(() => parseEnv({ ...validEnv, DB_NAME: 'nex;DROP' })).toThrow(ConfigError);
+  });
+});
+
+// --- Phase 3: ticket rules (pure functions) -------------------------------------------------
+
+function authFor(role: RoleCode, userId = 10, extra: PermissionCode[] = []): AuthContext {
+  return {
+    userId, familyId: 'f', username: 'u', fullName: 'U', email: 'u@example.invalid', isProtected: false,
+    mustChangePassword: false, roles: [role], permissions: new Set([...DEFAULT_ROLE_PERMISSIONS[role], ...extra]),
+  };
+}
+const ticket = (over: Record<string, unknown> = {}) =>
+  ({ status: 'OPEN', assigned_to: null, requester_user_id: 99, completed_at: null, ...over }) as unknown as RowDataPacket;
+
+describe('automatic categorisation', () => {
+  const rules = [
+    { code: 'VPN', keywords: ['vpn', 'remote access'] },
+    { code: 'CRM', keywords: ['crm'] },
+    { code: 'HARDWARE', keywords: ['laptop'] },
+  ];
+  it('matches whole words and phrases, first rule wins', () => {
+    expect(categorize('VPN down on my laptop', rules)).toBe('VPN');
+    expect(categorize('Need REMOTE   access please', rules)).toBe('VPN');
+    expect(categorize('Laptop screen flickers', rules)).toBe('HARDWARE');
+    expect(categorize('crm: leads missing', rules)).toBe('CRM');
+  });
+  it('does not match inside other words', () => {
+    expect(categorize('vpnclient update', rules)).toBeNull();
+    expect(categorize('Our scrumboard is slow', rules)).toBeNull();
+    expect(categorize('', rules)).toBeNull();
+  });
+  it('treats regex characters in keywords literally', () => {
+    expect(categorize('C++ build fails', [{ code: 'SOFTWARE', keywords: ['c++'] }])).toBe('SOFTWARE');
+    expect(categorize('cxx build fails', [{ code: 'SOFTWARE', keywords: ['c.+'] }])).toBeNull();
+  });
+});
+
+describe('ticket visibility', () => {
+  it('admins and engineers see everything, users only their own', () => {
+    expect(visibilityPredicate(authFor('SUPER_ADMIN')).sql).toBe('1=1');
+    expect(visibilityPredicate(authFor('IT_ENGINEER')).sql).toBe('1=1');
+    const u = visibilityPredicate(authFor('NORMAL_USER', 7));
+    expect(u).toEqual({ sql: '(t.requester_user_id = ?)', params: [7] });
+    expect(canSeeTicket(authFor('NORMAL_USER', 7), { assigned_to: null, requester_user_id: 7 })).toBe(true);
+    expect(canSeeTicket(authFor('NORMAL_USER', 7), { assigned_to: 7, requester_user_id: 8 })).toBe(false);
+  });
+  it('no view permission means no tickets', () => {
+    const none = { ...authFor('NORMAL_USER'), permissions: new Set<PermissionCode>() };
+    expect(visibilityPredicate(none).sql).toBe('1=0');
+    expect(canSeeTicket(none, { assigned_to: 10, requester_user_id: 10 })).toBe(false);
+  });
+});
+
+describe('status change rules', () => {
+  const now = new Date('2026-12-12T10:00:00Z');
+  const rule = (auth: AuthContext, t: RowDataPacket, target: Parameters<typeof statusChangeProblem>[0]['target']) =>
+    statusChangeProblem({ auth, ticket: t, target, requesterReopenDays: 7, now });
+
+  it('rejects transitions the lifecycle does not allow', () => {
+    expect(rule(authFor('SUPER_ADMIN'), ticket({ status: 'COMPLETED' }), 'IN_PROGRESS')?.code).toBe('INVALID_TRANSITION');
+    expect(rule(authFor('SUPER_ADMIN'), ticket({ status: 'OPEN' }), 'REOPENED')?.code).toBe('INVALID_TRANSITION');
+    expect(rule(authFor('SUPER_ADMIN'), ticket({ status: 'OPEN' }), 'OPEN')?.status).toBe(409);
+  });
+  it('engineers work unassigned tickets and their own, not other engineers\'', () => {
+    const eng = authFor('IT_ENGINEER', 10);
+    expect(rule(eng, ticket(), 'IN_PROGRESS')).toBeNull();
+    expect(rule(eng, ticket({ assigned_to: 10 }), 'COMPLETED')).toBeNull();
+    expect(rule(eng, ticket({ assigned_to: 11 }), 'IN_PROGRESS')?.status).toBe(403);
+    expect(rule(authFor('SUPER_ADMIN', 1), ticket({ assigned_to: 11 }), 'IN_PROGRESS')).toBeNull();
+  });
+  it('normal users can only reopen their own ticket within the window', () => {
+    const user = authFor('NORMAL_USER', 99);
+    expect(rule(user, ticket(), 'IN_PROGRESS')?.status).toBe(403);
+    const recent = ticket({ status: 'COMPLETED', completed_at: new Date(now.getTime() - 2 * 86_400_000) });
+    expect(rule(user, recent, 'REOPENED')).toBeNull();
+    const old = ticket({ status: 'COMPLETED', completed_at: new Date(now.getTime() - 8 * 86_400_000) });
+    expect(rule(user, old, 'REOPENED')?.status).toBe(409);
+    expect(rule(authFor('NORMAL_USER', 5), recent, 'REOPENED')?.status).toBe(403);
+    expect(rule(authFor('IT_ENGINEER'), old, 'REOPENED')).toBeNull();
+  });
+  it('allowedActions mirrors the rules', () => {
+    const a = allowedActions(authFor('NORMAL_USER', 99), ticket({ status: 'WAITING_FOR_RESPONSE' }), 7, now);
+    expect(a).toMatchObject({ edit: false, assign: false, statusChanges: [], addInformation: true, addInternalNote: false, viewHistory: true });
+    const e = allowedActions(authFor('IT_ENGINEER', 10), ticket({ assigned_to: 10 }), 7, now);
+    expect(e).toMatchObject({ edit: true, assign: false, transfer: true, addInternalNote: true, addInformation: false });
+    expect(e.statusChanges).toEqual(['IN_PROGRESS', 'WAITING_FOR_RESPONSE', 'COMPLETED']);
+  });
+});
+
+describe('ticket helpers', () => {
+  it('computes resolution minutes', () => {
+    expect(resolutionMinutes(new Date('2026-01-01T00:00:00Z'), new Date('2026-01-01T02:30:20Z'))).toBe(150);
+  });
+  it('builds safe FULLTEXT terms', () => {
+    expect(fulltextTerms('printer +jam -"tray" (2)')).toBe('+printer* +jam* +tray*');
+    expect(fulltextTerms('a b')).toBeNull();
+    expect(fulltextTerms('>@~*')).toBeNull();
+  });
+  it('escapes LIKE wildcards', () => {
+    expect(likeContains('50%_off\\')).toBe('%50\\%\\_off\\\\%');
+  });
+  it('parses IST calendar dates and rejects impossible ones', () => {
+    expect(istDate.parse('2026-04-01').toISOString()).toBe('2026-03-31T18:30:00.000Z');
+    expect(istDate.safeParse('2026-02-31').success).toBe(false);
+    expect(istDate.safeParse('01-04-2026').success).toBe(false);
   });
 });

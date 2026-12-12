@@ -298,7 +298,7 @@ describe('health endpoints', () => {
     expect(ready.body.schemaVersion).toBeGreaterThanOrEqual(8);
     expect(ready.headers['x-request-id']).toBeTruthy();
     expect(ready.headers['x-powered-by']).toBeUndefined();
-    const missing = await request(app).get('/api/tickets');
+    const missing = await request(app).get('/api/no-such-route');
     expect(missing.status).toBe(404);
   });
 });

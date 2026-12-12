@@ -12,7 +12,9 @@ import { requestContext } from './middleware/request-context.js';
 import { registerDepartmentRoutes, registerLogRoutes, registerRoleRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
+import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerSetupRoutes } from './routes/setup.js';
+import { registerTicketRoutes } from './routes/tickets.js';
 import { registerUserRoutes } from './routes/users.js';
 import { SecureRouter, type RouteRecord } from './security/access.js';
 import { SettingsService } from './services/settings.js';
@@ -87,6 +89,8 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/users', (r) => registerUserRoutes(r, ctx, sessions)),
     mount('/roles', (r) => registerRoleRoutes(r, ctx)),
     mount('/departments', (r) => registerDepartmentRoutes(r, ctx)),
+    mount('/tickets', (r) => registerTicketRoutes(r, ctx)),
+    mount('/catalog', (r) => registerCatalogRoutes(r, ctx)),
   ];
   const loginHistory = new SecureRouter(ctx, sessions, '/api/login-history');
   const audit = new SecureRouter(ctx, sessions, '/api/audit-logs');
