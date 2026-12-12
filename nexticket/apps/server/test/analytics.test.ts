@@ -69,6 +69,8 @@ async function ticket(f: Fixture): Promise<number> {
       f.status === 'WAITING_FOR_RESPONSE' ? 'Need info' : null, f.followUp ? new Date(f.followUp) : null, f.reopened ?? 0, id,
     ],
   );
+  // The fixture controls SLA data exactly (creation already computed a live SLA row).
+  await pool.query('DELETE FROM ticket_sla WHERE ticket_id = ?', [id]);
   if (f.sla) {
     await pool.query(
       'INSERT INTO ticket_sla (ticket_id, first_response_breached, resolution_breached, resolution_due_at) VALUES (?, ?, ?, ?)',

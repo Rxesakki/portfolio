@@ -89,7 +89,7 @@ function AdminDashboard({ d }: { d: Extract<Dashboard, { kind: 'admin' }> }) {
           <StatTile label="In progress" value={n(d.tickets.inProgress)} to="/tickets?status=IN_PROGRESS" />
           <StatTile label="Waiting for response" value={n(d.tickets.waitingForResponse)} to="/tickets?status=WAITING_FOR_RESPONSE" />
           <StatTile label="Completed" value={n(d.tickets.completed)} to="/tickets?status=COMPLETED" />
-          <StatTile label="Overdue" value={n(d.overdue.total)} tone={d.overdue.total ? 'critical' : undefined} sub={overdueSub(d.overdue)} to={d.overdue.followUpDue ? '/tickets?followUpDue=true' : undefined} />
+          <StatTile label="Overdue" value={n(d.overdue.total)} tone={d.overdue.total ? 'critical' : undefined} sub={overdueSub(d.overdue)} to={d.overdue.total ? '/tickets?overdue=true' : undefined} />
         </TileGrid>
       </section>
       <section aria-label="Users" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -149,7 +149,7 @@ function EngineerDashboard({ d }: { d: Extract<Dashboard, { kind: 'engineer' }> 
           <StatTile label="In progress" value={n(d.queue.inProgress)} to="/tickets?status=IN_PROGRESS" />
           <StatTile label="Waiting for response" value={n(d.queue.waitingForResponse)} to="/tickets?status=WAITING_FOR_RESPONSE" />
           <StatTile label="Completed" value={n(d.queue.completed)} to="/tickets?status=COMPLETED" />
-          <StatTile label="Overdue" value={n(d.overdue.total)} tone={d.overdue.total ? 'critical' : undefined} sub={overdueSub(d.overdue)} to={d.overdue.followUpDue ? '/tickets?followUpDue=true' : undefined} />
+          <StatTile label="Overdue" value={n(d.overdue.total)} tone={d.overdue.total ? 'critical' : undefined} sub={overdueSub(d.overdue)} to={d.overdue.total ? '/tickets?overdue=true' : undefined} />
         </TileGrid>
       </section>
       {d.mine.oldestOpenSince && (

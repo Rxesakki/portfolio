@@ -43,6 +43,24 @@ export interface TicketSummary {
   createdAt: string;
   updatedAt: string;
   rowVersion: number;
+  /** Staff only; null when the priority has no active SLA policy. */
+  sla?: SlaView | null;
+}
+
+export interface SlaView {
+  firstResponse: { dueAt: string | null; targetMinutes: number; breached: boolean; met: boolean; businessMinutes: number | null };
+  resolution: { dueAt: string | null; targetMinutes: number; breached: boolean; paused: boolean; businessMinutes: number | null };
+}
+
+export interface AppNotification {
+  id: number;
+  type: string;
+  title: string;
+  body: string | null;
+  ticketId: number | null;
+  link: string | null;
+  isRead: boolean;
+  createdAt: string;
 }
 
 export interface AllowedActions {

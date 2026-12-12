@@ -20,7 +20,9 @@ import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
 import { SecretBox } from './security/secret-box.js';
+import { SlaService } from './sla/service.js';
 import { registerSetupRoutes } from './routes/setup.js';
+import { registerNotificationRoutes, registerSlaRoutes } from './routes/sla-and-notifications.js';
 import { registerTicketMailRoutes } from './routes/ticket-mail.js';
 import { registerTicketRoutes } from './routes/tickets.js';
 import { registerUserRoutes } from './routes/users.js';
@@ -36,13 +38,15 @@ export function buildContext(
   version: string,
   overrides: { graph?: GraphClient } = {},
 ): AppContext {
+  const settings = new SettingsService(pool);
   return {
     env,
     pool,
     logger,
     version,
     tokens: new TokenService(env.JWT_ACCESS_SECRET, env.ACCESS_TOKEN_TTL_SECONDS),
-    settings: new SettingsService(pool),
+    settings,
+    sla: new SlaService(pool, settings, logger),
     secrets: new SecretBox(env.NEXTICKET_ENCRYPTION_KEY),
     graph: overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL }),
     storage: new AttachmentStore(env.STORAGE_DIR),
@@ -118,6 +122,8 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/mailboxes', (r) => registerMailboxRoutes(r, ctx, emailSync)),
     mount('/email-sync', (r) => registerEmailSyncRoutes(r, ctx)),
     mount('/email-filters', (r) => registerEmailFilterRoutes(r, ctx)),
+    mount('/notifications', (r) => registerNotificationRoutes(r, ctx)),
+    mount('/sla', (r) => registerSlaRoutes(r, ctx)),
   ];
   const dash = new SecureRouter(ctx, sessions, '/api/dashboard');
   const an = new SecureRouter(ctx, sessions, '/api/analytics');

@@ -85,13 +85,18 @@ export async function resolveTicketRef(db: Db, ref: string): Promise<number> {
 const TICKET_SELECT = `
   SELECT t.*, p.code AS priority_code, p.name AS priority_name, p.color AS priority_color, p.level AS priority_level,
          c.code AS category_code, c.name AS category_name,
-         a.full_name AS assignee_name, cb.full_name AS creator_name, d.name AS department_name
+         a.full_name AS assignee_name, cb.full_name AS creator_name, d.name AS department_name,
+         s.first_response_due_at AS sla_fr_due, s.resolution_due_at AS sla_res_due, s.first_response_breached AS sla_fr_breached,
+         s.resolution_breached AS sla_res_breached, s.is_paused AS sla_paused, s.policy_id AS sla_policy_id,
+         s.first_response_target_minutes AS sla_fr_target, s.resolution_target_minutes AS sla_res_target,
+         s.first_response_business_minutes AS sla_fr_minutes, s.resolution_business_minutes AS sla_res_minutes
   FROM tickets t
   JOIN ticket_priorities p ON p.id = t.priority_id
   JOIN ticket_categories c ON c.id = t.category_id
   LEFT JOIN users a ON a.id = t.assigned_to
   LEFT JOIN users cb ON cb.id = t.created_by
-  LEFT JOIN departments d ON d.id = t.department_id`;
+  LEFT JOIN departments d ON d.id = t.department_id
+  LEFT JOIN ticket_sla s ON s.ticket_id = t.id`;
 
 /** Locks the ticket row (only the ticket, not the joined catalogue rows) for the rest of the transaction. */
 export async function lockTicket(conn: PoolConnection, id: number, auth: AuthContext): Promise<RowDataPacket> {
@@ -150,6 +155,27 @@ export interface TicketView {
   rowVersion: number;
   createdBy?: { id: number; fullName: string } | null;
   email?: { mailboxId: number | null; conversationId: string | null; messageId: string | null } | null;
+  /** Staff only. Null when the ticket's priority has no active SLA policy (or not computed yet). */
+  sla?: SlaView | null;
+}
+
+export interface SlaView {
+  firstResponse: { dueAt: Date | null; targetMinutes: number; breached: boolean; met: boolean; businessMinutes: number | null };
+  resolution: { dueAt: Date | null; targetMinutes: number; breached: boolean; paused: boolean; businessMinutes: number | null };
+}
+
+function slaView(r: RowDataPacket): SlaView | null {
+  if (r.sla_policy_id == null || r.sla_fr_target == null) return null;
+  return {
+    firstResponse: {
+      dueAt: r.sla_fr_due ?? null, targetMinutes: Number(r.sla_fr_target), breached: !!r.sla_fr_breached,
+      met: !!r.first_response_at && !r.sla_fr_breached, businessMinutes: r.sla_fr_minutes == null ? null : Number(r.sla_fr_minutes),
+    },
+    resolution: {
+      dueAt: r.sla_res_due ?? null, targetMinutes: Number(r.sla_res_target), breached: !!r.sla_res_breached,
+      paused: !!r.sla_paused, businessMinutes: r.sla_res_minutes == null ? null : Number(r.sla_res_minutes),
+    },
+  };
 }
 
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -180,6 +206,7 @@ export function toTicketView(r: RowDataPacket, auth: AuthContext, detail: boolea
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     rowVersion: Number(r.row_version),
+    ...(staff ? { sla: slaView(r) } : {}),
   };
   if (detail) {
     view.description = r.description ?? null;
@@ -407,6 +434,8 @@ export interface TicketFilters {
   createdFrom?: Date;
   createdTo?: Date;
   followUpDue?: boolean;
+  /** Open and past the SLA resolution target or a follow-up date (matches the dashboard's Overdue). */
+  overdue?: boolean;
   sort: 'created' | 'updated' | 'priority' | 'status' | 'number';
   order: 'asc' | 'desc';
 }
@@ -448,6 +477,10 @@ export async function listTickets(db: Db, auth: AuthContext, f: TicketFilters) {
   if (f.createdFrom) { where.push('t.created_at >= ?'); params.push(f.createdFrom); }
   if (f.createdTo) { where.push('t.created_at < ?'); params.push(f.createdTo); }
   if (f.followUpDue) { where.push("t.status = 'WAITING_FOR_RESPONSE' AND t.follow_up_at <= UTC_TIMESTAMP(3)"); }
+  if (f.overdue) {
+    where.push(`t.status <> 'COMPLETED' AND (s.resolution_due_at < UTC_TIMESTAMP(3)
+                OR (t.status = 'WAITING_FOR_RESPONSE' AND t.follow_up_at < UTC_TIMESTAMP(3)))`);
+  }
   if (f.q) {
     const number = parseTicketNumber(f.q.toUpperCase());
     if (number) {
@@ -472,6 +505,7 @@ export async function listTickets(db: Db, auth: AuthContext, f: TicketFilters) {
     LEFT JOIN users a ON a.id = t.assigned_to
     LEFT JOIN users cb ON cb.id = t.created_by
     LEFT JOIN departments d ON d.id = t.department_id
+    LEFT JOIN ticket_sla s ON s.ticket_id = t.id
     WHERE ${where.join(' AND ')}`;
   const [count] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS n ${from}`, params);
   const dir = f.order === 'asc' ? 'ASC' : 'DESC';
@@ -482,7 +516,11 @@ export async function listTickets(db: Db, auth: AuthContext, f: TicketFilters) {
             t.resolution_minutes, t.reopened_count, t.last_reopened_at, t.row_version, t.created_at, t.updated_at,
             p.code AS priority_code, p.name AS priority_name, p.color AS priority_color, p.level AS priority_level,
             c.code AS category_code, c.name AS category_name,
-            a.full_name AS assignee_name, cb.full_name AS creator_name, d.name AS department_name
+            a.full_name AS assignee_name, cb.full_name AS creator_name, d.name AS department_name,
+            s.first_response_due_at AS sla_fr_due, s.resolution_due_at AS sla_res_due, s.first_response_breached AS sla_fr_breached,
+         s.resolution_breached AS sla_res_breached, s.is_paused AS sla_paused, s.policy_id AS sla_policy_id,
+         s.first_response_target_minutes AS sla_fr_target, s.resolution_target_minutes AS sla_res_target,
+         s.first_response_business_minutes AS sla_fr_minutes, s.resolution_business_minutes AS sla_res_minutes
      ${from}
      ORDER BY ${SORT_COLUMNS[f.sort]} ${dir}, t.id ${dir}
      LIMIT ? OFFSET ?`,

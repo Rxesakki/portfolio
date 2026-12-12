@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-12
-**Current phase:** Phase 7 complete ✅ (Phases 4–6 verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 8 (SLA and notifications).
+**Current phase:** Phase 8 complete ✅ (Phases 4–6 verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 9 (monthly reports and email scheduling).
 
 ## Phase tracker
 
@@ -14,8 +14,8 @@
 | 5 | Automatic ticket generation | ✅ Complete against simulated Graph; real tenant pending |
 | 6 | Ticket management and email replies | ✅ Complete against simulated Graph; real tenant pending |
 | 7 | Dashboard and analytics (+ web app) | ✅ Complete, verified in the browser |
-| 8 | SLA and notifications | ⬜ Next |
-| 9 | Monthly reports and email scheduling | ⬜ Not started |
+| 8 | SLA and notifications | ✅ Complete, verified in the browser |
+| 9 | Monthly reports and email scheduling | ⬜ Next |
 | 10 | System monitoring and backup | ⬜ Not started |
 | 11 | Security testing and QA | ⬜ Not started |
 | 12 | Windows EXE packaging and Ubuntu deployment | ⬜ Not started |
@@ -100,28 +100,47 @@ See `docs/DASHBOARD_ANALYTICS_UI.md`. Summary:
 - Navigation and actions follow the user's permissions and the server's `allowedActions`.
 - Production builds carry a strict Content-Security-Policy. Tokens are never in `localStorage`.
 
+## Phase 8: SLA and notifications
+
+See `docs/SLA_AND_NOTIFICATIONS.md`. Summary:
+
+- Business-hours arithmetic: any time zone (DST-safe), multiple windows per day, holidays, a bounded search when a calendar has no working time.
+- SLA per ticket as a pure function of its timeline:
+  - the first-response clock;
+  - the resolution clock, paused while completed and, by default, while waiting on the requester;
+  - due times projected while paused;
+  - targets fixed per ticket, so policy edits never rewrite history and priority changes re-target.
+- `ticket_sla` is kept current on ticket view and by a one-minute worker. "SLA approaching" and "SLA breached" alerts go out once each.
+- SLA configuration API and **Settings → SLA** page: targets per priority, business hours, holidays, the pause setting. Changes are audited, and open tickets are recalculated.
+- Notifications derived from `ticket_history` by a worker with a cursor and per-user de-duplication: exactly once, never for the actor, never for inactive users, and only history old enough to be safely committed.
+- **Notifications** page and unread badge. SLA on ticket detail and in the ticket list. The dashboard's Overdue tile opens a new `overdue` filter.
+- Migration 011.
+
 ## Test results (2026-12-12, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
 |-------|--------|--------|
-| `npm run typecheck` / `npm run build` | ✅ | shared, server and web; production web build with the CSP tag |
-| `apps/server` `test/unit.test.ts` | ✅ 55/55 | Phases 1–6 units plus IST date ranges for every preset (incl. year rollover), custom-range validation, month lists |
-| `apps/server` `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints |
-| `apps/server` `test/auth.test.ts` | ✅ 32/32 | as before; the 401 sweep covers `/api/dashboard` and `/api/analytics` |
-| `apps/server` `test/tickets.test.ts` | ✅ 41/41 | as Phase 3 |
-| `apps/server` `test/email.test.ts` | ✅ 27/27 | as Phase 4 |
-| `apps/server` `test/email-tickets.test.ts` | ✅ 20/20 | as Phase 5 |
-| `apps/server` `test/ticket-mail.test.ts` | ✅ 28/28 | as Phase 6 |
-| `apps/server` `test/analytics.test.ts` | ✅ 11/11 | fixed November 2025 data checked by hand: every dashboard figure for each role (requesters see only their own); daily/weekly/monthly volume in IST (a ticket at 19:00 UTC counts on the next IST day; weeks start Monday); distributions; engineer performance; average response and resolution; SLA compliance with and without SLA data; requester statistics hidden from engineers and normal users (403); open-ticket aging; growth against the previous period; presets and validation; analytics never count tickets the caller can't see |
-| `apps/web` | ✅ 13/13 | API client (one shared refresh for simultaneous requests, sign-out when refresh fails, no refresh for revoked sessions, error details, raw uploads, refresh token kept out of localStorage); navigation per role; badges always show their text; IST formatting and durations; sign-in error and redirect to first-time setup |
-| Mutation checks | ✅ | Phases 2–6 as before, plus six Phase 7 safeguards switched off one at a time, each caught: analytics visibility, requester statistics admin-only, requester dashboard scope, IST day bucketing, shared token refresh, permission-filtered navigation |
-| In the browser | ✅ | built API on a scratch database seeded through the API (40 tickets, test accounts), web app in the dev server: Super Admin dashboard and analytics (tooltips, table view, date ranges), dark mode, ticket list filters from URL, ticket detail actions (resume work, internal note, history with badges), "no mailbox" error, normal-user view (own tickets only, no analytics, other users' tickets not found, add information), engineer reply → review dialog → Send: exactly one email reached the simulated Microsoft server, "view original" in dark mode, phone layout; no console errors other than the deliberate failed requests; scratch database, storage and processes removed afterwards |
+| `npm run typecheck` / `npm run build` | ✅ | shared, server and web |
+| `apps/server` unit, schema, auth, tickets, email, email-tickets, ticket-mail, analytics | ✅ 234/234 | as Phase 7 (auth's 401 sweep now also covers the 10 SLA and notification routes) |
+| `apps/server` `test/sla-math.test.ts` | ✅ 11/11 | IST conversion; adding business minutes within a day, overnight, over weekends and holidays, from a Saturday night, zero minutes; counting between instants; lunch-break windows; a DST zone (London, March); no working time gives no due date; SLA: open within target, late first response, on-target completion is not a breach, pause while waiting (and with pausing off), projected due while paused, reopen resumes and can breach, running periods from history |
+| `apps/server` `test/sla-notifications.test.ts` | ✅ 18/18 | targets from the policy and IST business-hours due times; staff see SLA and requesters don't; policy edits only affect new tickets; priority change re-targets; pause and the pause setting; holiday and hours changes move due times; configuration validation, admin-only access and audit; no SLA without an active policy; approaching then breached alerts, once each, to the right people; overdue filter and dashboard; completed tickets' results kept and skipped afterwards; each notification type to the right recipients and never to the actor (including an engineer raising or picking up a ticket); a requester's own reply doesn't notify them; exactly-once on rerun and cursor replay; writing the same notification twice is a no-op; waiting for history to settle; deactivated users skipped; own-only notification API with read and read-all |
+| `apps/web` | ✅ 14/14 | as Phase 7 plus SLA states in words (due, met, overdue, paused), business-time formatting, navigation now including Notifications and Settings |
+| Mutation checks | ✅ | earlier phases as before, plus twelve Phase 8 safeguards switched off one at a time, each caught (holidays, pause, on-target rule, actor exclusion, inactive users, settle window, breach alert once, fixed targets, SLA hidden from requesters, own notifications only, no re-sending, database-clock stamps). Four of these first slipped through; new tests now cover them |
+| In the browser | ✅ | API with workers on, a scratch database seeded through the API: SLA column and states in the ticket list; a ticket showing first response Met and resolution Overdue; notification badge and page filled by the background worker ("New ticket", requester reply, then SLA breaches after the SLA worker's pass); clicking a notification opens the ticket and marks it read; Settings → SLA: saved a target, added a holiday, targets shown in business hours; no script or server errors; scratch database removed afterwards |
 
-**Total: 247/247 tests passing (234 server, 13 web).**
+**Total: 277/277 tests passing (263 server, 14 web).**
 
 ### Bugs found and fixed by tests
 
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+- Phase 8:
+  - The SLA worker stamped "last calculated" with the app server's clock but compared it with database time. Under clock skew (Windows vs WSL MySQL here) completed tickets were recalculated forever. It now uses the database clock.
+  - `notify()` reported duplicates as new: the MySQL driver counts matched rows. It now skips existing recipients and reports only new ones.
+  - The SLA settings page showed 1,440 business minutes as "1d"; it now shows business hours ("24h").
+  - Two design fixes before release:
+    - a convoluted "breaches are permanent" SQL that MySQL's left-to-right update order made wrong (removed: the computation is a pure function of the timeline);
+    - the notification cursor could skip events committed out of order (it now reads only settled history).
+  - A mutation-test script bug overwrote `src/sla/service.ts`: two files share that name and the backups were keyed by name. Caught at once, rebuilt from the written source, verified, and the script now keys backups by full path.
 - Phase 7 (found in the browser):
   - In dark mode the email preview in the send dialog was blank: the dark colour scheme reached into the frame (white text on white). Email frames now declare their own light scheme.
   - Month labels on the growth chart collided; axes now use short labels and drop colliding ones.
@@ -155,12 +174,12 @@ See `docs/DASHBOARD_ANALYTICS_UI.md`. Summary:
 10. Outbound attachments are limited to 3 MB per email (Graph's inline limit); larger files need Graph upload sessions (not yet).
 11. A reply stuck in QUEUED (server crashed between approval and Graph's answer) is not resent automatically, to avoid a double send. It shows as QUEUED and needs a manual decision (planned with monitoring, Phase 10).
 
-## Next phase (8)
+## Next phase (9)
 
-SLA and notifications (Modules 12, 13):
-- The SLA engine: business-hours targets from the calendar and holidays for first response and resolution; it fills `ticket_sla`, detects breaches and "approaching" warnings, and pauses or resumes per status.
-- SLA configuration (Super Admin): policies per priority, business hours, holidays.
-- The in-app notification centre: new ticket, assigned or reassigned, status changed, requester response, SLA approaching or breached, completed, reopened, report generated or failed.
-- Screens: an SLA settings page and the notification bell and centre in the web app.
-
-Later phases also add the remaining admin screens (Users & Teams, Email Management, Settings) alongside their features.
+Monthly reports and email scheduling (Modules 14–16):
+- The persistent report scheduler (monthly by default; day and time in IST; one run per period, enforced by the `dedupe_key`; catch-up after downtime).
+- Report content from the analytics engine: summary, volume, status, priority, category, departments, engineers, SLA compliance, pending tickets.
+- Excel (ExcelJS) and PDF generation.
+- Delivery from the configured report-sender mailbox to the configured recipients, with delivery logs and retry, and REPORT_GENERATED / REPORT_FAILED notifications.
+- Report history with download and resend.
+- The Reports screens, plus PDF and Excel export from Analytics.

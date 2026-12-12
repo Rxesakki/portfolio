@@ -8,6 +8,8 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ChangePasswordPage, LoginPage, SetupPage } from './pages/auth';
 import { DashboardPage } from './pages/DashboardPage';
 import { TicketDetailPage } from './pages/TicketDetailPage';
+import { NotificationsPage } from './pages/NotificationsPage';
+import { SlaSettingsPage } from './pages/SlaSettingsPage';
 import { TicketsPage } from './pages/TicketsPage';
 
 /** Signed-in area. A pending password change allows nothing else. */
@@ -58,6 +60,8 @@ const router = createBrowserRouter([
           { path: '/tickets', element: <RequireAny perms={['tickets.view_all', 'tickets.view_assigned', 'tickets.view_own']}><TicketsPage /></RequireAny> },
           { path: '/tickets/:ref', element: <RequireAny perms={['tickets.view_all', 'tickets.view_assigned', 'tickets.view_own']}><TicketDetailPage /></RequireAny> },
           { path: '/analytics', element: <RequireAny perms={['analytics.view_all', 'analytics.view_engineering']}><AnalyticsPage /></RequireAny> },
+          { path: '/notifications', element: <RequireAny perms={['notifications.view']}><NotificationsPage /></RequireAny> },
+          { path: '/settings/sla', element: <RequireAny perms={['sla.manage']}><SlaSettingsPage /></RequireAny> },
           { path: '*', element: <NotFound /> },
         ],
       },

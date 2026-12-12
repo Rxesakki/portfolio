@@ -4,6 +4,8 @@ import { buildContext, createApp } from './app.js';
 import { ConfigError, loadEnv } from './config/env.js';
 import { createPool } from './db/pool.js';
 import { SyncScheduler } from './email/scheduler.js';
+import { HistoryNotifier } from './notifications/from-history.js';
+import { IntervalWorker } from './workers/runner.js';
 import { createLogger } from './lib/logger.js';
 
 const VERSION = process.env.npm_package_version ?? '1.0.0';
@@ -22,14 +24,23 @@ async function main(): Promise<void> {
 
   const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
   const pool = createPool(env);
-  const { app, emailSync } = createApp(buildContext(env, pool, logger, VERSION));
+  const appCtx = buildContext(env, pool, logger, VERSION);
+  const { app, emailSync } = createApp(appCtx);
   const server = createServer(app);
   // Background workers run in one process per deployment (or every process: jobs take DB lease locks).
   const scheduler = env.WORKERS_ENABLED ? new SyncScheduler(pool, emailSync, logger) : null;
+  const ctx = appCtx;
+  const workers = env.WORKERS_ENABLED
+    ? [
+        new IntervalWorker(pool, logger, 'sla', 60_000, () => ctx.sla.refresh()),
+        new IntervalWorker(pool, logger, 'notifications', 10_000, () => new HistoryNotifier(pool, logger).run()),
+      ]
+    : [];
 
   server.listen(env.PORT, env.HOST, () => {
     logger.info({ host: env.HOST, port: env.PORT, version: VERSION }, 'NexTicket API listening');
     scheduler?.start();
+    for (const w of workers) w.start();
   });
 
   let shuttingDown = false;
@@ -44,6 +55,7 @@ async function main(): Promise<void> {
     force.unref();
     server.close(async () => {
       await scheduler?.stop().catch((err) => logger.error({ err }, 'Error stopping workers'));
+      await Promise.all(workers.map((w) => w.stop()));
       await emailSync.drain();
       await pool.end().catch(() => {});
       logger.info('Shutdown complete');

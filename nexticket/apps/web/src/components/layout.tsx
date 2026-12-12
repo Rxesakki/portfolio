@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { BarChart3, LayoutDashboard, LogOut, Menu, Monitor, Moon, Sun, Ticket, X } from 'lucide-react';
+import { BarChart3, Bell, LayoutDashboard, LogOut, Menu, Monitor, Moon, Settings, Sun, Ticket, X } from 'lucide-react';
 import type { PermissionCode } from '@nexticket/shared';
 import { useAuth, useMe } from '../lib/auth';
 import { useTheme, type ThemeChoice } from '../lib/theme';
+import { useUnreadCount } from '../pages/NotificationsPage';
 import { cx } from './ui';
 
 export interface NavItem {
@@ -19,6 +20,8 @@ export const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/tickets', label: 'Tickets', icon: Ticket, anyOf: ['tickets.view_all', 'tickets.view_assigned', 'tickets.view_own'] },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, anyOf: ['analytics.view_all', 'analytics.view_engineering'] },
+  { to: '/notifications', label: 'Notifications', icon: Bell, anyOf: ['notifications.view'] },
+  { to: '/settings/sla', label: 'Settings', icon: Settings, anyOf: ['sla.manage'] },
 ];
 
 export function visibleNav(permissions: readonly string[]): NavItem[] {
@@ -36,6 +39,7 @@ const THEMES: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const me = useMe();
+  const unread = useUnreadCount(me.permissions.includes('notifications.view')).data?.unread ?? 0;
   const { logout } = useAuth();
   const { choice, setChoice } = useTheme();
   return (
@@ -59,6 +63,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         >
           <n.icon className="size-4" aria-hidden />
           {n.label}
+          {n.to === '/notifications' && unread > 0 && (
+            <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-contrast tabular" aria-label={`${unread} unread`}>
+              {unread > 99 ? '99+' : unread}
+            </span>
+          )}
         </NavLink>
       ))}
       <div className="mt-auto flex flex-col gap-3 border-t border-line pt-3">

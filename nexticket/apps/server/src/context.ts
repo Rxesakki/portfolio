@@ -4,6 +4,7 @@ import type { TokenService } from './auth/tokens.js';
 import type { Env } from './config/env.js';
 import type { GraphClient } from './email/graph-client.js';
 import type { SecretBox } from './security/secret-box.js';
+import type { SlaService } from './sla/service.js';
 import type { AttachmentStore } from './storage/attachment-store.js';
 import type { SettingsService } from './services/settings.js';
 
@@ -31,5 +32,7 @@ export interface AppContext {
   graph: GraphClient;
   /** Attachment files on disk (metadata lives in ticket_attachments). */
   storage: AttachmentStore;
+  /** SLA engine (Module 12). */
+  sla: SlaService;
   version: string;
 }

@@ -16,6 +16,7 @@ MySQL 8.0.16+ (8.4 LTS recommended). InnoDB, `utf8mb4_0900_ai_ci`, UTC storage.
 | `008_seed_permissions.sql` | permission catalogue and default role grants (generated from `packages/shared`) |
 | `009_filter_rule_uniqueness.sql` | makes global filter rules unique too (virtual `mailbox_scope` column maps NULL to 0 in the unique key) |
 | `010_outbound_replies.sql` | ticket_messages: `reply_to_message_id`, sending `mailbox_id`, `outbound_attachment_ids`, `updated_at` for drafts |
+| `011_sla_engine_and_workers.sql` | ticket_sla: per-ticket targets, `is_paused`, `computed_at`; `worker_cursors`; setting `sla.pause_while_waiting` |
 
 The seeds contain no users, departments or tickets. The first Super Admin is created through the one-time setup flow (Phase 2).
 

@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import { formatDateTime, formatMinutes } from '../lib/format';
 import type { TicketDetail } from '../lib/types';
 import { PriorityBadge, StatusBadge } from '../components/badges';
+import { firstResponseState, resolutionState, SlaState } from '../components/sla';
 import { Card, ErrorState, InlineError, Select, Spinner, Tabs } from '../components/ui';
 import { useCatalog } from './NewTicket';
 import { AssignButton, Attachments, Conversation, History, Notes, StatusActions, ticketKey } from './ticket-parts';
@@ -123,6 +124,12 @@ function Details({ ticket: t, refKey }: { ticket: TicketDetail; refKey: string }
             t.category.name
           )}
         </Row>
+        {t.sla && (
+          <>
+            <Row label="First response"><SlaState state={firstResponseState(t.sla)} /></Row>
+            <Row label="Resolution"><SlaState state={resolutionState(t.sla, t.status === 'COMPLETED')} /></Row>
+          </>
+        )}
         <Row label="Source">{{ EMAIL: 'Email', MANUAL: 'Raised by support', PORTAL: 'Portal' }[t.source]}</Row>
         <Row label="Created">{formatDateTime(t.createdAt)}</Row>
         {t.firstResponseAt && <Row label="First response">{formatDateTime(t.firstResponseAt)}</Row>}

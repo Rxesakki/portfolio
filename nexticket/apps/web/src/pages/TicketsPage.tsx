@@ -8,12 +8,13 @@ import { useAuth } from '../lib/auth';
 import { formatNumber, timeAgo } from '../lib/format';
 import type { Paged, TicketSummary } from '../lib/types';
 import { PriorityBadge, StatusBadge, statusLabel } from '../components/badges';
+import { resolutionState, SlaState } from '../components/sla';
 import { PageHeader } from '../components/layout';
 import { Button, cx, EmptyState, ErrorState, Input, Select, Skeleton } from '../components/ui';
 import { NewTicketButton, useCatalog } from './NewTicket';
 
 const PAGE_SIZE = 25;
-const FILTER_KEYS = ['q', 'status', 'priority', 'category', 'assignee', 'followUpDue'] as const;
+const FILTER_KEYS = ['q', 'status', 'priority', 'category', 'assignee', 'followUpDue', 'overdue'] as const;
 
 export function TicketsPage() {
   const [params, setParams] = useSearchParams();
@@ -50,7 +51,7 @@ export function TicketsPage() {
 
   const query = {
     q: get('q'), status: get('status'), priority: get('priority'), category: get('category'), assignee: get('assignee'),
-    followUpDue: get('followUpDue'), sort, order, page, pageSize: PAGE_SIZE,
+    followUpDue: get('followUpDue'), overdue: get('overdue'), sort, order, page, pageSize: PAGE_SIZE,
   };
   const tickets = useQuery({
     queryKey: ['tickets', query],
@@ -109,6 +110,11 @@ export function TicketsPage() {
               <StatusBadge status={s} className="bg-transparent" />
             </button>
           ))}
+          {get('overdue') === 'true' && (
+            <button type="button" onClick={() => update({ overdue: null })} className="rounded-full border border-accent bg-accent/10 px-3 text-xs">
+              Overdue ✕
+            </button>
+          )}
           {get('followUpDue') === 'true' && (
             <button type="button" onClick={() => update({ followUpDue: null })} className="rounded-full border border-accent bg-accent/10 px-3 text-xs">
               Follow-up due ✕
@@ -133,6 +139,7 @@ export function TicketsPage() {
                     <th className="px-3 py-2 font-medium">Priority</th>
                     <th className="hidden px-3 py-2 font-medium lg:table-cell">Category</th>
                     <th className="hidden px-3 py-2 font-medium md:table-cell">Assignee</th>
+                    {staff && <th className="hidden px-3 py-2 font-medium xl:table-cell">SLA</th>}
                     <th className="px-4 py-2 text-right font-medium">Updated</th>
                   </tr>
                 </thead>
@@ -152,6 +159,11 @@ export function TicketsPage() {
                       <td className="px-3 py-2.5"><PriorityBadge code={t.priority.code} name={t.priority.name} /></td>
                       <td className="hidden whitespace-nowrap px-3 py-2.5 text-ink-2 lg:table-cell">{t.category.name}</td>
                       <td className="hidden whitespace-nowrap px-3 py-2.5 md:table-cell">{t.assignee?.fullName ?? <span className="text-ink-2">Unassigned</span>}</td>
+                      {staff && (
+                        <td className="hidden px-3 py-2.5 xl:table-cell">
+                          {t.sla ? <SlaState state={resolutionState(t.sla, t.status === 'COMPLETED')} /> : <span className="text-xs text-ink-2">—</span>}
+                        </td>
+                      )}
                       <td className="whitespace-nowrap px-4 py-2.5 text-right text-ink-2" title={new Date(t.updatedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}>
                         {timeAgo(t.updatedAt)}
                       </td>

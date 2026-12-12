@@ -55,3 +55,12 @@ export function monthTicks(months: string[]): string[] {
     return i === 0 || d.getUTCMonth() === 0 ? `${monthOnly.format(d)} ’${String(d.getUTCFullYear()).slice(2)}` : monthOnly.format(d);
   });
 }
+
+/** Business-time durations: hours never roll into "days" (a business day isn't 24 hours). 1440 -> "24h". */
+export function formatBusinessMinutes(min: number | null | undefined): string {
+  if (min == null || !Number.isFinite(min)) return '—';
+  const h = Math.floor(min / 60);
+  const m = Math.round(min % 60);
+  if (!h) return `${m}m`;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}

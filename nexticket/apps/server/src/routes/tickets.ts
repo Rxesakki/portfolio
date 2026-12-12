@@ -117,6 +117,7 @@ const ListQuery = paginationSchema.extend({
   /** Inclusive: tickets created on this IST date are included. */
   createdTo: istDate.transform((d) => new Date(d.getTime() + 86_400_000)).optional(),
   followUpDue: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+  overdue: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
   sort: z.enum(['created', 'updated', 'priority', 'status', 'number']).default('created'),
   order: z.enum(['asc', 'desc']).default('desc'),
 });
@@ -127,6 +128,8 @@ export function registerTicketRoutes(r: SecureRouter, ctx: AppContext): void {
   const reopenDays = () => ctx.settings.getNumber('tickets.requester_reopen_days', 7);
 
   async function detail(id: number, auth: AuthContext) {
+    // Staff see live SLA figures: recompute before reading (cheap: one ticket).
+    if (isStaffViewer(auth)) await ctx.sla.computeTicket(id).catch((err) => ctx.logger.error({ err, ticketId: id }, 'SLA refresh failed'));
     const t = await loadVisibleTicket(ctx.pool, id, auth);
     return { ...toTicketView(t, auth, true), allowedActions: allowedActions(auth, t, await reopenDays()) };
   }
