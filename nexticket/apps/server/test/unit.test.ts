@@ -22,6 +22,9 @@ import { GraphClient, mapMessage } from '../src/email/graph-client.js';
 import { htmlToText, stripQuotedReply, decodeEntities } from '../src/email/html.js';
 import { referencedIds, subjectTicketNumber } from '../src/email/processor.js';
 import { AttachmentStore, extensionOf, safeFileName } from '../src/storage/attachment-store.js';
+import { outboundSubject } from '../src/routes/ticket-mail.js';
+import { sanitizeEmailHtml, textToHtml } from '../src/email/sanitize.js';
+import { attachmentProblem, executableContent } from '../src/storage/attachment-policy.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -434,5 +437,52 @@ describe('attachment storage', () => {
     expect(() => store.resolve('../../etc/passwd')).toThrow();
     expect(() => store.resolve('attachments/2026/12/../../../x')).toThrow();
     expect(() => store.resolve('attachments/2026/12/0d8f1c3e-2b7a-4c1d-9e5f-1234567890ab')).not.toThrow();
+  });
+});
+
+// --- Phase 6: outbound subjects, sanitiser, attachment policy --------------------------------
+
+describe('outbound subjects', () => {
+  const n = 'TKT-2026-000042';
+  it('adds one RE/FW prefix and the ticket token', () => {
+    expect(outboundSubject('REPLY', 'Printer jam', n)).toBe(`RE: [${n}] Printer jam`);
+    expect(outboundSubject('REPLY_ALL', 'RE: Fw: re:  Printer   jam', n)).toBe(`RE: [${n}] Printer jam`);
+    expect(outboundSubject('FORWARD', `RE: [${n}] Printer jam`, n)).toBe(`FW: [${n}] Printer jam`);
+    expect(outboundSubject('NEW', 'Printer jam', n)).toBe(`[${n}] Printer jam`);
+    expect(outboundSubject('NEW', `${n} already`, n)).toBe(`${n} already`);
+  });
+});
+
+describe('email HTML sanitiser', () => {
+  it('keeps formatting and safe images, drops active content', () => {
+    const r = sanitizeEmailHtml(
+      '<p style="color:#c00;background-image:url(https://x.example/a)">Hi</p><a href="JaVaScRiPt:alert(1)">x</a>' +
+      '<img src="data:image/png;base64,iVBORw0KGgo="><img src="data:text/html;base64,PHNjcmlwdD4="><img src="//cdn.example/p.gif">' +
+      '<svg><script>alert(1)</script></svg><math><mi xlink:href="javascript:alert(1)">m</mi></math><table><tr><td colspan="2" onclick="x()">c</td></tr></table>',
+    );
+    expect(r.html).toContain('<p style="color:#c00">Hi</p>');
+    expect(r.html).not.toMatch(/javascript|url\(|<svg|<script|<math|onclick|data:text|cdn\.example/i);
+    expect(r.html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+    expect(r.html).toContain('<td colspan="2">c</td>');
+    expect(r.blockedRemoteImages).toBe(2);
+  });
+  it('turns typed text into escaped paragraphs', () => {
+    expect(textToHtml('a <b>\nline 2\n\npara 2 & "q"')).toBe('<p>a &lt;b&gt;<br>line 2</p>\n<p>para 2 &amp; &quot;q&quot;</p>');
+  });
+});
+
+describe('attachment policy', () => {
+  const policy = { maxBytes: 1024, maxMb: 0.001, allowed: new Set(['pdf', 'png']) };
+  it('checks size, extension and executable content', () => {
+    expect(attachmentProblem(policy, 'a.pdf', 10)).toBeNull();
+    expect(attachmentProblem(policy, 'a.PDF', 10)).toBeNull();
+    expect(attachmentProblem(policy, 'a.pdf', 2048)).toMatch(/larger/);
+    expect(attachmentProblem(policy, 'a.exe', 10)).toBe('.exe files are not allowed');
+    expect(attachmentProblem(policy, 'noext', 10)).toBe('no file extension');
+    expect(executableContent(Buffer.from('MZ\x90\x00'))).toBe(true);
+    expect(executableContent(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))).toBe(true);
+    expect(executableContent(Buffer.from([0xcf, 0xfa, 0xed, 0xfe]))).toBe(true);
+    expect(executableContent(Buffer.from('%PDF-1.7'))).toBe(false);
+    expect(executableContent(Buffer.alloc(0))).toBe(false);
   });
 });

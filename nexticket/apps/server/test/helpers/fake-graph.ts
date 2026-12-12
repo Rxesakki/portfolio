@@ -64,7 +64,7 @@ export const SECRET = `fake-secret-${randomBytes(12).toString('hex')}`;
 
 export class FakeGraph {
   readonly requests: RecordedRequest[] = [];
-  readonly sent: { mailbox: string; body: any }[] = [];
+  readonly sent: { mailbox: string; body: any; action?: 'reply' | 'replyAll' | 'forward'; messageId?: string }[] = [];
   readonly issuedTokens = new Set<string>();
   readonly attachmentDownloads: string[] = [];
   pageSize = 50;
@@ -84,7 +84,7 @@ export class FakeGraph {
   async start(): Promise<void> {
     const app = express();
     app.use(express.urlencoded({ extended: false }));
-    app.use(express.json());
+    app.use(express.json({ limit: '10mb' }));
     app.use((req, _res, next) => {
       const token = /^Bearer (.+)$/.exec(req.get('authorization') ?? '')?.[1];
       this.requests.push({ method: req.method, path: req.path, authorized: !!token && this.issuedTokens.has(token), host: req.get('host') ?? '' });
@@ -253,11 +253,28 @@ export class FakeGraph {
       });
     });
 
+    graph.post('/users/:mb/messages/:id/:action', (req, res) => {
+      const action = String(req.params.action);
+      if (!['reply', 'replyAll', 'forward'].includes(action)) return res.status(400).json({ error: { code: 'BadRequest', message: 'unknown action' } });
+      const msg = findMsg(req, res);
+      if (!msg) return;
+      if (req.body?.comment !== undefined && req.body?.message?.body) {
+        return res.status(400).json({ error: { code: 'ErrorInvalidRequest', message: 'comment and body are exclusive' } });
+      }
+      this.sent.push({ mailbox: String(req.params.mb).toLowerCase(), body: req.body, action: action as 'reply', messageId: msg.id });
+      res.status(202).end();
+    });
+
     graph.post('/users/:mb/sendMail', (req, res) => {
       const m = mailboxOf(req, res);
       if (!m) return;
       this.sent.push({ mailbox: String(req.params.mb).toLowerCase(), body: req.body });
       res.status(202).end();
+    });
+
+    // Test-only inspection endpoint (this server only ever runs in tests and local checks).
+    app.get('/__test/sent', (_req, res) => {
+      res.json(this.sent.map((x) => ({ mailbox: x.mailbox, action: x.action ?? 'sendMail', messageId: x.messageId ?? null, subject: x.body?.message?.subject, to: (x.body?.message?.toRecipients ?? []).map((r: any) => r.emailAddress.address), attachments: (x.body?.message?.attachments ?? []).length })));
     });
 
     app.use('/v1.0', graph);

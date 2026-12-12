@@ -1,4 +1,4 @@
-# Tickets & Catalogue API (Phase 3)
+# Tickets & Catalogue API (Phases 3 and 6)
 
 All endpoints are under `/api`, need `Authorization: Bearer <accessToken>`, and return JSON.
 Errors use the common shape `{ "error": { "code", "message", "details?" } }`.
@@ -35,6 +35,14 @@ or email references; no internal notes; history without internal entries (notes,
 | GET `/tickets/:ref/messages` | any ticket-view permission | Conversation. Requesters see inbound and sent messages only |
 | POST `/tickets/:ref/messages` | `tickets.add_info` | Requester adds information to their own open ticket |
 | GET `/tickets/:ref/history` | `tickets.history_view` or `tickets.history_view_own` | Full history (staff) or non-internal history of your own ticket |
+| POST `/tickets/:ref/replies` | `tickets.reply_email` | Draft a reply, reply all or forward (nothing is sent) |
+| GET / PATCH / DELETE `/tickets/:ref/replies/:id` | `tickets.reply_email` (author or `tickets.assign`) | View, edit or discard a draft or failed reply |
+| POST `/tickets/:ref/replies/:id/send` | `tickets.reply_email` (author or `tickets.assign`) | `{ "confirm": true }`: approve and send |
+| GET `/tickets/:ref/messages/:id/original` | any ticket-view permission | The email as received or sent, with sanitised HTML |
+| GET `/tickets/:ref/attachments` | `attachments.download` | Files on the ticket (requesters: public files only) |
+| POST `/tickets/:ref/attachments?filename=&visibility=` | `attachments.upload` | Upload (raw body, `Content-Type: application/octet-stream`) |
+| GET `/tickets/:ref/attachments/:id/download[?inline=1]` | `attachments.download` | Download (checksum verified) |
+| DELETE `/tickets/:ref/attachments/:id` | `tickets.edit` | Remove a file (soft delete; the file is kept for audit) |
 | GET `/catalog/statuses` | signed in | Statuses with colour and allowed transitions |
 | GET `/catalog/priorities` | signed in | Priorities by urgency |
 | GET `/catalog/categories` | signed in | Active categories; admins (`settings.manage`) also get keywords, order and inactive ones |
@@ -115,3 +123,67 @@ display names and reasons go in `metadata`.
   wildcards escaped) and title + description (FULLTEXT, words of 3+ characters, operators stripped).
 - `followUpDue=true`: waiting tickets whose follow-up time has passed.
 - Invalid values are `400` with field details. `pageSize` max 200.
+
+## Email replies (Phase 6, Module 06)
+
+Nothing is ever sent automatically. A reply goes through two explicit steps:
+
+1. **Draft:** `POST /tickets/:ref/replies`
+   ```json
+   { "type": "REPLY" | "REPLY_ALL" | "FORWARD", "body": "plain text", "replyToMessageId": 12,
+     "to": [], "cc": [], "bcc": [], "attachmentIds": [3] }
+   ```
+   - **Recipients:**
+     - REPLY goes to the sender of the message being answered (by default the latest message from outside, or the requester if there is none).
+     - REPLY_ALL adds everyone on that message.
+     - FORWARD needs `to`.
+     - NexTicket's own mailbox addresses are always removed (no loops), duplicates are dropped, and at most 50 recipients are allowed.
+   - **Subject:** `RE:`/`FW:` plus the ticket token, e.g. `RE: [TKT-2026-000001] VPN error`. The token makes the requester's answer thread back onto the ticket.
+   - **Body:** the typed text is HTML-escaped (it can't inject markup). For replies, the answered message is quoted below it.
+   - **Mailbox:** the reply comes from the mailbox the email arrived in, else the ticket's mailbox, else the first configured one.
+   - **Attachments:** ticket files only, not ones that failed the malware scan, 3 MB in total.
+2. **Send:** `POST /tickets/:ref/replies/:id/send` with `{ "confirm": true }`.
+   - Who approved it and when are recorded on the message before anything leaves. The database refuses an outbound message marked QUEUED or SENT without an approval.
+   - Only the author or a holder of `tickets.assign` can edit or send a draft.
+   - Editing a failed reply withdraws its approval, so it must be confirmed again.
+   - A draft is sent once: a second or simultaneous send gets 409.
+
+**How it goes out:**
+- A reply to an email uses Graph's reply, reply-all or forward on the original. The thread (In-Reply-To, References, conversation) is kept and the original is not changed.
+- If the original was deleted in Outlook, the reply goes out as a new email in the thread (`sentAsNewEmail` in history).
+- Tickets that didn't start as email get a new email with the token subject.
+
+**After sending:**
+- The message is SENT with `sentAt`.
+- The ticket's first-response time is set if it wasn't already.
+- History gets `reply_sent`, which requesters can see; its recipients exclude Bcc.
+- A failure marks the reply FAILED with the reason, adds internal history `reply_failed`, and returns `502 SEND_FAILED` with the reply.
+
+Requesters see received and sent messages only: never drafts, failed replies or Bcc.
+
+## View original email
+
+`GET /tickets/:ref/messages/:id/original` returns the headers, the text, and **sanitised** HTML (the `sanitize-html` library):
+- Scripts, styles, event handlers, forms, frames, SVG/MathML, `javascript:` links and CSS that loads resources are removed.
+- Remote images are blocked and counted (`blockedRemoteImages`); they are often tracking pixels.
+- Links open in a new window with `noopener noreferrer`.
+- Inline `cid:` images are kept and listed in `inlineImages` with their attachment ids, for the client to download with the user's token.
+
+Clients should still render this in a sandboxed frame; the response carries a `sandbox` CSP.
+
+## Attachments (Module 17)
+
+- **Upload:** `POST /tickets/:ref/attachments?filename=report.pdf[&visibility=INTERNAL]`, with the file as the raw body (`Content-Type: application/octet-stream`). An optional `X-File-Type` header records the declared type.
+  - The size limit is `attachments.max_size_mb` (default 25, hard cap 50). The extension must be in `attachments.allowed_extensions`.
+  - Executables are refused by content even when renamed (Windows PE, ELF, Mach-O).
+  - The file name is cleaned and storage keys are generated by the server.
+- **Who can upload:**
+  - Requesters: their own open tickets, public files only.
+  - Staff: any visible ticket, public or INTERNAL.
+- **Download:**
+  - The SHA-256 is checked against the stored value; a mismatch returns `500 ATTACHMENT_CORRUPT`.
+  - Files marked INFECTED are blocked (`403 ATTACHMENT_BLOCKED`) and can't be attached to replies.
+  - Files are always served as `application/octet-stream` downloads, with a sandbox CSP and `nosniff`. Only PNG, JPEG, GIF and WebP may be shown inline (`?inline=1`).
+  - Requesters can't see INTERNAL files; other users get 404.
+- **Scanning:** every file is `scanStatus: PENDING` until a malware scanner is connected (Phases 10–11).
+- **Removal:** soft delete by staff with `tickets.edit`. The file stays on disk for audit and for emails it was already sent with.

@@ -20,6 +20,7 @@ import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
 import { SecretBox } from './security/secret-box.js';
 import { registerSetupRoutes } from './routes/setup.js';
+import { registerTicketMailRoutes } from './routes/ticket-mail.js';
 import { registerTicketRoutes } from './routes/tickets.js';
 import { registerUserRoutes } from './routes/users.js';
 import { SecureRouter, type RouteRecord } from './security/access.js';
@@ -108,7 +109,10 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/users', (r) => registerUserRoutes(r, ctx, sessions)),
     mount('/roles', (r) => registerRoleRoutes(r, ctx)),
     mount('/departments', (r) => registerDepartmentRoutes(r, ctx)),
-    mount('/tickets', (r) => registerTicketRoutes(r, ctx)),
+    mount('/tickets', (r) => {
+      registerTicketRoutes(r, ctx);
+      registerTicketMailRoutes(r, ctx);
+    }),
     mount('/catalog', (r) => registerCatalogRoutes(r, ctx)),
     mount('/mailboxes', (r) => registerMailboxRoutes(r, ctx, emailSync)),
     mount('/email-sync', (r) => registerEmailSyncRoutes(r, ctx)),

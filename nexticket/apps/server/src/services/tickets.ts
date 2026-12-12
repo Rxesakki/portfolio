@@ -263,6 +263,9 @@ export interface AllowedActions {
   addInformation: boolean;
   viewHistory: boolean;
   viewInternalNotes: boolean;
+  /** Draft and send email replies, reply-all and forwards (each send needs confirmation). */
+  replyByEmail: boolean;
+  uploadAttachment: boolean;
 }
 
 /** What the current user can do with this ticket now (for the UI; the server re-checks every action). */
@@ -281,6 +284,8 @@ export function allowedActions(auth: AuthContext, ticket: RowDataPacket, request
     addInformation: open && own && hasPermission(auth, 'tickets.add_info'),
     viewHistory: hasPermission(auth, 'tickets.history_view') || (own && hasPermission(auth, 'tickets.history_view_own')),
     viewInternalNotes: hasPermission(auth, 'tickets.notes_internal'),
+    replyByEmail: hasPermission(auth, 'tickets.reply_email'),
+    uploadAttachment: hasPermission(auth, 'attachments.upload') && (isStaffViewer(auth) || (own && open)),
   };
 }
 

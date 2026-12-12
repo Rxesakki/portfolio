@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto';
  * - App-only OAuth2 (client credentials). Tokens are cached in memory per tenant + client
  *   and refreshed early; a 401 from Graph forces one refresh and retry ("automatic reconnection").
  * - Read-only on mailboxes: the client has no method that moves, deletes, flags or marks mail.
- *   The only write is sendMail, used for outbound mail.
+ *   The only writes are outbound mail: sendMail and reply/reply-all/forward (which create a new
+ *   message and leave the original untouched).
  * - The bearer token is only ever sent to the configured GRAPH_API_URL. Paging links returned
  *   by Graph (nextLink/deltaLink) are checked against it before they are followed.
  * - Throttling (429) and transient errors (502/503/504, network) are retried with Retry-After
@@ -418,24 +419,29 @@ export class GraphClient {
     };
   }
 
-  async sendMail(
-    creds: GraphCredentials,
-    sender: string,
-    mail: { to: string[]; cc?: string[]; subject: string; text?: string; html?: string; saveToSentItems?: boolean },
-  ): Promise<void> {
-    const list = (addrs: string[] = []) => addrs.map((address) => ({ emailAddress: { address } }));
+  async sendMail(creds: GraphCredentials, sender: string, mail: OutboundMail): Promise<void> {
     await this.request(creds, 'POST', `${this.mailboxPath(sender)}/sendMail`, {
-      body: {
-        message: {
-          subject: mail.subject,
-          body: mail.html !== undefined ? { contentType: 'HTML', content: mail.html } : { contentType: 'Text', content: mail.text ?? '' },
-          toRecipients: list(mail.to),
-          ccRecipients: list(mail.cc),
-        },
-        saveToSentItems: mail.saveToSentItems ?? true,
-      },
+      body: { message: outboundMessage(mail), saveToSentItems: mail.saveToSentItems ?? true },
     });
   }
+
+  /**
+   * Reply, reply-all or forward to a message in the mailbox. Graph builds the reply on the
+   * original, so the thread (In-Reply-To, References, conversation) is kept. The original is
+   * not changed. Recipients and body are always given explicitly: what was approved is what goes.
+   */
+  async replyTo(
+    creds: GraphCredentials,
+    mailbox: string,
+    messageId: string,
+    action: 'reply' | 'replyAll' | 'forward',
+    mail: OutboundMail,
+  ): Promise<void> {
+    await this.request(creds, 'POST', `${this.mailboxPath(mailbox)}/messages/${encodeURIComponent(messageId)}/${action}`, {
+      body: { message: outboundMessage(mail) },
+    });
+  }
+
 }
 
 /** Header list to a map keyed by lower-case name. The first occurrence wins (Received repeats). */
@@ -454,6 +460,44 @@ function attachmentKind(t: unknown): GraphAttachmentInfo['kind'] {
   if (t === '#microsoft.graph.itemAttachment') return 'item';
   if (t === '#microsoft.graph.referenceAttachment') return 'reference';
   return 'file';
+}
+
+export interface OutboundAttachment {
+  name: string;
+  contentType: string;
+  bytes: Buffer;
+}
+
+export interface OutboundMail {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text?: string;
+  html?: string;
+  attachments?: OutboundAttachment[];
+  saveToSentItems?: boolean;
+}
+
+function outboundMessage(mail: OutboundMail): Record<string, unknown> {
+  const list = (addrs: string[] = []) => addrs.map((address) => ({ emailAddress: { address } }));
+  return {
+    subject: mail.subject,
+    body: mail.html !== undefined ? { contentType: 'HTML', content: mail.html } : { contentType: 'Text', content: mail.text ?? '' },
+    toRecipients: list(mail.to),
+    ccRecipients: list(mail.cc),
+    bccRecipients: list(mail.bcc),
+    ...(mail.attachments?.length
+      ? {
+          attachments: mail.attachments.map((a) => ({
+            '@odata.type': '#microsoft.graph.fileAttachment',
+            name: a.name,
+            contentType: a.contentType,
+            contentBytes: a.bytes.toString('base64'),
+          })),
+        }
+      : {}),
+  };
 }
 
 function toFolder(f: Record<string, unknown>): GraphFolder {

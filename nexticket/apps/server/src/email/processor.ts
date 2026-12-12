@@ -6,7 +6,8 @@ import { allocateTicketNumber } from '../db/ticket-sequence.js';
 import { categorize, loadCategoryRules } from '../services/categorize.js';
 import type { SettingsService } from '../services/settings.js';
 import { addHistory, categoryId, priorityId, type HistoryEntry } from '../services/tickets.js';
-import { AttachmentStore, extensionOf, safeFileName, type StoredFile } from '../storage/attachment-store.js';
+import { attachmentProblem, executableContent, loadAttachmentPolicy } from '../storage/attachment-policy.js';
+import { AttachmentStore, safeFileName, type StoredFile } from '../storage/attachment-store.js';
 import { evaluateFilters, type FilterRule } from './filters.js';
 import { GraphError, type GraphClient, type GraphCredentials, type GraphMessageContent } from './graph-client.js';
 import { htmlToText, normaliseText, stripQuotedReply } from './html.js';
@@ -209,20 +210,19 @@ export class EmailProcessor {
     saved: SavedAttachment[],
     skipped: { name: string; reason: string }[],
   ): Promise<void> {
-    const maxMb = await this.settings.getNumber('attachments.max_size_mb', 25);
-    const maxBytes = maxMb * 1024 * 1024;
-    const allowed = new Set((await this.settings.get<string[]>('attachments.allowed_extensions', [])).map((e) => String(e).toLowerCase()));
+    const policy = await loadAttachmentPolicy(this.settings);
     const list = await this.graph.listAttachments(creds, mailbox.email_address, row.provider_message_id);
     for (const [n, a] of list.entries()) {
       const name = safeFileName(a.name);
       if (n >= MAX_ATTACHMENTS) { skipped.push({ name, reason: `more than ${MAX_ATTACHMENTS} attachments` }); continue; }
       if (a.kind !== 'file') { skipped.push({ name, reason: a.kind === 'item' ? 'attached email or calendar item' : 'cloud link' }); continue; }
-      if (a.size > maxBytes) { skipped.push({ name, reason: `larger than ${maxMb} MB` }); continue; }
-      const ext = extensionOf(name);
-      if (!allowed.has(ext)) { skipped.push({ name, reason: ext ? `.${ext} files are not allowed` : 'no file extension' }); continue; }
+      const before = attachmentProblem(policy, name, a.size);
+      if (before) { skipped.push({ name, reason: before }); continue; }
       const file = await this.graph.getFileAttachment(creds, mailbox.email_address, row.provider_message_id, a.id);
       if (file.kind !== 'file') { skipped.push({ name, reason: 'not a file' }); continue; }
-      if (file.bytes.length > maxBytes) { skipped.push({ name, reason: `larger than ${maxMb} MB` }); continue; }
+      const after = attachmentProblem(policy, name, file.bytes.length);
+      if (after) { skipped.push({ name, reason: after }); continue; }
+      if (executableContent(file.bytes)) { skipped.push({ name, reason: 'executable program content' }); continue; }
       const stored = await this.store.put(file.bytes);
       saved.push({
         ...stored, name, providerId: a.id, isInline: a.isInline, contentId: file.contentId,
