@@ -7,6 +7,7 @@ import type { SecretBox } from '../security/secret-box.js';
 import { evaluateFilters, type FilterRule, type FilterRuleType } from './filters.js';
 import { GraphError, type GraphClient, type GraphCredentials, type GraphMessage } from './graph-client.js';
 import { credentialsOf, loadMailbox, ownAddresses, type MailboxRow } from './mailboxes.js';
+import type { EmailProcessor } from './processor.js';
 
 export type SyncTrigger = 'SCHEDULED' | 'MANUAL' | 'STARTUP' | 'RECONNECT';
 
@@ -17,7 +18,11 @@ export interface SyncCounts {
   alreadySeen: number;
   removedIgnored: number;
   newPending: number;
+  ticketsCreated: number;
+  messagesAppended: number;
   errors: number;
+  /** Ledger rows that failed while being recorded in this run (not retried until the next run). */
+  failedIds: number[];
 }
 
 export interface SyncOutcome {
@@ -60,6 +65,7 @@ export class EmailSyncService {
     private readonly graph: GraphClient,
     private readonly secrets: SecretBox,
     private readonly logger: Logger,
+    private readonly processor: EmailProcessor | null = null,
   ) {
     this.lock = new JobLock(pool);
   }
@@ -113,7 +119,10 @@ export class EmailSyncService {
   }
 
   private async run(mailboxId: number, logId: number, owner: string): Promise<SyncOutcome> {
-    const counts: SyncCounts = { emailsFetched: 0, emailsFiltered: 0, duplicatesSkipped: 0, alreadySeen: 0, removedIgnored: 0, newPending: 0, errors: 0 };
+    const counts: SyncCounts = {
+      emailsFetched: 0, emailsFiltered: 0, duplicatesSkipped: 0, alreadySeen: 0, removedIgnored: 0, newPending: 0,
+      ticketsCreated: 0, messagesAppended: 0, errors: 0, failedIds: [],
+    };
     let morePending = false;
     let error: string | null = null;
     let failed = false;
@@ -168,6 +177,18 @@ export class EmailSyncService {
         if (!result.nextLink) break;
         url = result.nextLink;
       }
+
+      // Turn accepted mail (this run's and any left from earlier runs) into tickets.
+      if (this.processor) {
+        const p = await this.processor.processMailbox(mailbox, creds, rules, own, counts.failedIds, () =>
+          this.lock.renew(lockName(mailboxId), LOCK_TTL_SECONDS, owner).then(() => undefined),
+        );
+        counts.ticketsCreated += p.ticketsCreated;
+        counts.messagesAppended += p.messagesAppended;
+        counts.emailsFiltered += p.filtered;
+        counts.errors += p.failed;
+        morePending ||= p.morePending;
+      }
     } catch (err) {
       failed = true;
       error = err instanceof GraphError || (err as { status?: number }).status === 409
@@ -178,7 +199,7 @@ export class EmailSyncService {
     }
 
     const status: SyncOutcome['status'] = failed ? 'FAILED' : counts.errors > 0 ? 'PARTIAL' : 'SUCCESS';
-    if (!error && counts.errors > 0) error = `${counts.errors} message(s) could not be read; they are recorded as FAILED and will be retried`;
+    if (!error && counts.errors > 0) error = `${counts.errors} email(s) could not be processed; they are recorded as FAILED and will be retried`;
     await this.finish(mailboxId, logId, status, counts, clip(error, 1000));
     return { logId, status, counts, morePending, error };
   }
@@ -248,8 +269,9 @@ export class EmailSyncService {
       lastError = err instanceof GraphError ? err.message : 'Could not read message headers';
     }
 
+    let insertId = 0;
     try {
-      await this.pool.query('INSERT INTO inbound_emails SET ?', [
+      const [ins] = await this.pool.query<ResultSetHeader>('INSERT INTO inbound_emails SET ?', [
         {
           mailbox_id: mailbox.id,
           provider_message_id: msg.id,
@@ -271,6 +293,7 @@ export class EmailSyncService {
           processed_at: status === 'FILTERED' ? new Date() : null,
         },
       ]);
+      insertId = ins.insertId;
     } catch (err) {
       if ((err as { code?: string }).code === 'ER_DUP_ENTRY') {
         // Another mailbox's sync recorded the same email a moment ago.
@@ -280,15 +303,18 @@ export class EmailSyncService {
       throw err; // database trouble: stop the run without advancing the delta link
     }
     if (status === 'FILTERED') counts.emailsFiltered++;
-    else if (status === 'FAILED') counts.errors++;
+    else if (status === 'FAILED') {
+      counts.errors++;
+      counts.failedIds.push(insertId);
+    }
     else counts.newPending++;
   }
 
   private async finish(mailboxId: number, logId: number, status: SyncOutcome['status'], c: SyncCounts, error: string | null) {
     await this.pool.query(
       `UPDATE email_sync_logs SET status = ?, finished_at = UTC_TIMESTAMP(3), emails_fetched = ?, emails_filtered = ?,
-              duplicates_skipped = ?, errors_count = ?, error_message = ? WHERE id = ?`,
-      [status, c.emailsFetched, c.emailsFiltered, c.duplicatesSkipped, c.errors + (status === 'FAILED' ? 1 : 0), error, logId],
+              duplicates_skipped = ?, tickets_created = ?, messages_appended = ?, errors_count = ?, error_message = ? WHERE id = ?`,
+      [status, c.emailsFetched, c.emailsFiltered, c.duplicatesSkipped, c.ticketsCreated, c.messagesAppended, c.errors + (status === 'FAILED' ? 1 : 0), error, logId],
     );
     if (status === 'FAILED') {
       await this.pool.query(

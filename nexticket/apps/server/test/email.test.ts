@@ -191,12 +191,12 @@ describe('syncing mail into the ledger', () => {
     fake.requests.length = 0;
 
     const log = await syncNow(mb1);
-    expect(log).toMatchObject({ status: 'SUCCESS', trigger: 'MANUAL', triggeredBy: { id: admin.id }, emailsFetched: 8, emailsFiltered: 6, duplicatesSkipped: 0, errorsCount: 0 });
+    expect(log).toMatchObject({ status: 'SUCCESS', trigger: 'MANUAL', triggeredBy: { id: admin.id }, emailsFetched: 8, emailsFiltered: 6, duplicatesSkipped: 0, errorsCount: 0, ticketsCreated: 2 });
 
     const l = await ledger(mb1);
     expect(l.map((e) => `${e.subject}|${e.processing_status}`)).toEqual([
-      'Laptop will not boot|PENDING',
-      'Re: VPN issue|PENDING',
+      'Laptop will not boot|TICKET_CREATED',
+      'Re: VPN issue|TICKET_CREATED',
       'Weekly newsletter|FILTERED',
       'Your invoice|FILTERED',
       'Automatic reply: Laptop|FILTERED',
@@ -249,7 +249,7 @@ describe('syncing mail into the ledger', () => {
     const log = await syncNow(mb2);
     expect(log).toMatchObject({ emailsFetched: 2, emailsFiltered: 1 });
     const l = await ledger(mb2);
-    expect(l.slice(-2).map((e) => e.processing_status)).toEqual(['FILTERED', 'PENDING']);
+    expect(l.slice(-2).map((e) => e.processing_status)).toEqual(['FILTERED', 'TICKET_CREATED']);
   });
 });
 
@@ -405,7 +405,8 @@ describe('sync visibility and filter rules', () => {
     expect(status.status).toBe(200);
     expect(status.body.items[0]).toMatchObject({ id: mb1, health: { status: expect.any(String) } });
     expect(status.body.items[0]).not.toHaveProperty('tenantId');
-    expect(status.body.items.find((m: { id: number }) => m.id === mb1).pendingEmails).toBeGreaterThan(0);
+    // Accepted mail is turned into tickets in the same run, so nothing is left waiting.
+    expect(status.body.items.find((m: { id: number }) => m.id === mb1).pendingEmails).toBe(0);
     const logs = await as(engineer).get(`/api/email-sync/logs?mailboxId=${mb1}&status=FAILED`);
     expect(logs.body.items.every((l: { status: string }) => l.status === 'FAILED')).toBe(true);
     const inbound = await as(engineer).get('/api/email-sync/inbound?status=FILTERED&q=newsletter');

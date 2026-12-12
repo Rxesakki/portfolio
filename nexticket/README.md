@@ -2,7 +2,7 @@
 
 Enterprise IT service desk that turns Outlook (Microsoft 365) support emails into tickets. It has Super Admin, IT Engineer and Normal User roles, central MySQL storage, analytics, SLA tracking and automated monthly reports.
 
-**Status:** Phases 1–4 of 12 complete. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Status:** Phases 1–5 of 12 complete. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## Layout
 

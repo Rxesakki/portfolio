@@ -13,7 +13,9 @@ import { registerDepartmentRoutes, registerLogRoutes, registerRoleRoutes } from 
 import { registerAuthRoutes } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
 import { GraphClient } from './email/graph-client.js';
+import { EmailProcessor } from './email/processor.js';
 import { EmailSyncService } from './email/sync.js';
+import { AttachmentStore } from './storage/attachment-store.js';
 import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
 import { SecretBox } from './security/secret-box.js';
@@ -41,6 +43,7 @@ export function buildContext(
     settings: new SettingsService(pool),
     secrets: new SecretBox(env.NEXTICKET_ENCRYPTION_KEY),
     graph: overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL }),
+    storage: new AttachmentStore(env.STORAGE_DIR),
   };
 }
 
@@ -89,7 +92,8 @@ export function createApp(ctx: AppContext): BuiltApp {
   app.use('/api/health', healthRouter(pool, version));
 
   const sessions = new SessionService(pool, env.REFRESH_TOKEN_TTL_DAYS);
-  const emailSync = new EmailSyncService(pool, ctx.graph, ctx.secrets, logger);
+  const processor = new EmailProcessor(pool, ctx.graph, ctx.storage, ctx.settings, logger);
+  const emailSync = new EmailSyncService(pool, ctx.graph, ctx.secrets, logger, processor);
   const mount = (path: string, register: (r: SecureRouter) => void): SecureRouter => {
     const r = new SecureRouter(ctx, sessions, `/api${path}`);
     register(r);

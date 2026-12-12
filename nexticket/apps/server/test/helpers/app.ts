@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import type { Pool } from 'mysql2/promise';
 import { pino } from 'pino';
 import { buildContext, createApp, type ContextEnv } from '../../src/app.js';
@@ -7,6 +9,8 @@ import type { GraphClient } from '../../src/email/graph-client.js';
 export const TEST_SETUP_TOKEN = randomBytes(24).toString('base64url');
 export const TEST_JWT_SECRET = randomBytes(32).toString('base64');
 export const TEST_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+/** Per-process scratch directory for attachment files; never the real storage. */
+export const TEST_STORAGE_DIR = path.join(os.tmpdir(), `nexticket-test-storage-${process.pid}`);
 
 export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
   return {
@@ -22,6 +26,7 @@ export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
     // Unroutable by default: tests that need Graph pass the fake server's URLs.
     GRAPH_API_URL: 'http://127.0.0.1:9/v1.0',
     GRAPH_LOGIN_URL: 'http://127.0.0.1:9',
+    STORAGE_DIR: TEST_STORAGE_DIR,
     ...overrides,
   };
 }

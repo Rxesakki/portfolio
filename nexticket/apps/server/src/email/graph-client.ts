@@ -60,6 +60,26 @@ export interface DeltaPage {
   deltaLink: string | null;
 }
 
+export interface GraphMessageContent {
+  message: GraphMessage;
+  bodyType: 'html' | 'text';
+  body: string;
+  /** Only the part of the message that is new in the conversation (no quoted history). */
+  uniqueBodyType: 'html' | 'text';
+  uniqueBody: string | null;
+  headers: Map<string, string>;
+}
+
+export interface GraphAttachmentInfo {
+  id: string;
+  name: string | null;
+  contentType: string | null;
+  size: number;
+  isInline: boolean;
+  /** file = real file; item = attached email/event; reference = cloud link (OneDrive). */
+  kind: 'file' | 'item' | 'reference';
+}
+
 export interface GraphFolder {
   id: string;
   displayName: string;
@@ -81,6 +101,8 @@ const MESSAGE_FIELDS = [
   'id', 'internetMessageId', 'conversationId', 'subject', 'from', 'sender', 'toRecipients', 'ccRecipients',
   'receivedDateTime', 'importance', 'categories', 'hasAttachments', 'isRead',
 ].join(',');
+
+const CONTENT_FIELDS = `${MESSAGE_FIELDS},body,uniqueBody,internetMessageHeaders`;
 
 const PAGE_SIZE = 50;
 const MAX_RETRY_WAIT_MS = 60_000;
@@ -344,14 +366,56 @@ export class GraphClient {
     const { data } = await this.request(
       creds, 'GET', `${this.mailboxPath(mailbox)}/messages/${encodeURIComponent(messageId)}?$select=internetMessageHeaders`,
     );
-    const headers = new Map<string, string>();
-    for (const h of (data.internetMessageHeaders as { name?: string; value?: string }[] | undefined) ?? []) {
-      if (!h.name) continue;
-      const name = h.name.toLowerCase();
-      // Keep the first occurrence; repeated headers (Received) are irrelevant to filtering.
-      if (!headers.has(name)) headers.set(name, String(h.value ?? ''));
-    }
-    return headers;
+    return parseHeaders(data.internetMessageHeaders);
+  }
+
+  /** Body (HTML or text), the reply-only part, recipients and headers of one message. */
+  async getMessageContent(creds: GraphCredentials, mailbox: string, messageId: string): Promise<GraphMessageContent> {
+    const { data } = await this.request(
+      creds, 'GET',
+      `${this.mailboxPath(mailbox)}/messages/${encodeURIComponent(messageId)}?$select=${CONTENT_FIELDS}`,
+    );
+    const body = (data.body ?? {}) as { contentType?: string; content?: string };
+    const unique = (data.uniqueBody ?? null) as { contentType?: string; content?: string } | null;
+    return {
+      message: mapMessage(data),
+      bodyType: String(body.contentType ?? 'text').toLowerCase() === 'html' ? 'html' : 'text',
+      body: typeof body.content === 'string' ? body.content : '',
+      uniqueBodyType: unique && String(unique.contentType ?? 'text').toLowerCase() === 'html' ? 'html' : 'text',
+      uniqueBody: unique && typeof unique.content === 'string' ? unique.content : null,
+      headers: parseHeaders(data.internetMessageHeaders),
+    };
+  }
+
+  /** Attachment metadata only (no content), so a huge attachment isn't downloaded just to be rejected. */
+  async listAttachments(creds: GraphCredentials, mailbox: string, messageId: string): Promise<GraphAttachmentInfo[]> {
+    const { data } = await this.request(
+      creds, 'GET',
+      `${this.mailboxPath(mailbox)}/messages/${encodeURIComponent(messageId)}/attachments?$select=id,name,contentType,size,isInline`,
+    );
+    return ((data.value as Record<string, unknown>[] | undefined) ?? []).map((a) => ({
+      id: String(a.id),
+      name: typeof a.name === 'string' ? a.name : null,
+      contentType: typeof a.contentType === 'string' ? a.contentType : null,
+      size: typeof a.size === 'number' ? a.size : 0,
+      isInline: a.isInline === true,
+      kind: attachmentKind(a['@odata.type']),
+    }));
+  }
+
+  /** One file attachment with its bytes. */
+  async getFileAttachment(creds: GraphCredentials, mailbox: string, messageId: string, attachmentId: string): Promise<{ bytes: Buffer; contentId: string | null; kind: GraphAttachmentInfo['kind'] }> {
+    const { data } = await this.request(
+      creds, 'GET',
+      `${this.mailboxPath(mailbox)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+    const kind = attachmentKind(data['@odata.type']);
+    if (kind !== 'file' || typeof data.contentBytes !== 'string') return { bytes: Buffer.alloc(0), contentId: null, kind };
+    return {
+      bytes: Buffer.from(data.contentBytes, 'base64'),
+      contentId: typeof data.contentId === 'string' && data.contentId ? data.contentId.slice(0, 255) : null,
+      kind,
+    };
   }
 
   async sendMail(
@@ -372,6 +436,24 @@ export class GraphClient {
       },
     });
   }
+}
+
+/** Header list to a map keyed by lower-case name. The first occurrence wins (Received repeats). */
+function parseHeaders(list: unknown): Map<string, string> {
+  const headers = new Map<string, string>();
+  for (const h of (Array.isArray(list) ? list : []) as { name?: string; value?: string }[]) {
+    if (!h?.name) continue;
+    const name = h.name.toLowerCase();
+    if (!headers.has(name)) headers.set(name, String(h.value ?? ''));
+  }
+  return headers;
+}
+
+function attachmentKind(t: unknown): GraphAttachmentInfo['kind'] {
+  if (t === '#microsoft.graph.fileAttachment') return 'file';
+  if (t === '#microsoft.graph.itemAttachment') return 'item';
+  if (t === '#microsoft.graph.referenceAttachment') return 'reference';
+  return 'file';
 }
 
 function toFolder(f: Record<string, unknown>): GraphFolder {

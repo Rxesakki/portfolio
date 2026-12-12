@@ -308,6 +308,39 @@ export function registerEmailSyncRoutes(r: SecureRouter, ctx: AppContext): void 
     res.json(logView(rows[0]));
   });
 
+  /** An administrator overrides the filter: the email becomes a ticket on the next sync. */
+  r.post('/inbound/:id/release', { permission: 'email_sync.manage' }, async (req, res) => {
+    const auth = requireAuth(req);
+    const id = parseId(req.params.id);
+    const [rows] = await ctx.pool.query<RowDataPacket[]>('SELECT processing_status, filter_reason, subject FROM inbound_emails WHERE id = ?', [id]);
+    if (!rows[0]) throw notFound('Email not found');
+    if (rows[0].processing_status !== 'FILTERED') throw conflict('Only filtered emails can be released');
+    await ctx.pool.query(
+      "UPDATE inbound_emails SET processing_status = 'PENDING', filter_reason = NULL, processed_at = NULL WHERE id = ? AND processing_status = 'FILTERED'",
+      [id],
+    );
+    await writeAudit(ctx.pool, {
+      actorUserId: auth.userId, action: 'inbound_email.released', entityType: 'inbound_email', entityId: id,
+      details: { previousReason: rows[0].filter_reason, subject: rows[0].subject }, req,
+    }, ctx.logger);
+    res.json({ id, status: 'PENDING' });
+  });
+
+  /** Gives a FAILED email a fresh set of attempts on the next sync. */
+  r.post('/inbound/:id/retry', { permission: 'email_sync.manage' }, async (req, res) => {
+    const auth = requireAuth(req);
+    const id = parseId(req.params.id);
+    const [rows] = await ctx.pool.query<RowDataPacket[]>('SELECT processing_status, last_error FROM inbound_emails WHERE id = ?', [id]);
+    if (!rows[0]) throw notFound('Email not found');
+    if (rows[0].processing_status !== 'FAILED') throw conflict('Only failed emails can be retried');
+    await ctx.pool.query("UPDATE inbound_emails SET attempts = 0 WHERE id = ? AND processing_status = 'FAILED'", [id]);
+    await writeAudit(ctx.pool, {
+      actorUserId: auth.userId, action: 'inbound_email.retried', entityType: 'inbound_email', entityId: id,
+      details: { lastError: rows[0].last_error }, req,
+    }, ctx.logger);
+    res.json({ id, status: 'FAILED', attempts: 0 });
+  });
+
   r.get('/inbound', { permission: 'email_sync.view' }, async (req, res) => {
     const q = InboundQuery.parse(req.query);
     const where: string[] = ['1=1'];

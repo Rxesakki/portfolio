@@ -24,8 +24,27 @@ export interface FakeMessage {
   hasAttachments: boolean;
   isRead: boolean;
   headers: { name: string; value: string }[];
+  cc: string[];
+  body: { contentType: 'html' | 'text'; content: string };
+  /** Reply-only part; null means Graph returned no uniqueBody. */
+  uniqueBody: { contentType: 'html' | 'text'; content: string } | null;
+  attachments: FakeAttachment[];
   changeSeq: number;
 }
+
+export interface FakeAttachment {
+  id: string;
+  name: string;
+  contentType: string;
+  bytes: Buffer;
+  isInline: boolean;
+  contentId?: string;
+  kind?: 'file' | 'item' | 'reference';
+  /** Reported size, when a test wants it to differ from bytes.length. */
+  size?: number;
+}
+
+const ODATA_TYPE = { file: '#microsoft.graph.fileAttachment', item: '#microsoft.graph.itemAttachment', reference: '#microsoft.graph.referenceAttachment' };
 
 interface FakeFolder { id: string; displayName: string; parentId: string | null }
 
@@ -47,6 +66,7 @@ export class FakeGraph {
   readonly requests: RecordedRequest[] = [];
   readonly sent: { mailbox: string; body: any }[] = [];
   readonly issuedTokens = new Set<string>();
+  readonly attachmentDownloads: string[] = [];
   pageSize = 50;
   /** Mailboxes the app registration is not allowed to read (application access policy). */
   readonly forbidden = new Set<string>();
@@ -184,13 +204,53 @@ export class FakeGraph {
       res.json(body);
     });
 
-    graph.get('/users/:mb/messages/:id', (req, res) => {
+    const findMsg = (req: Request, res: Response) => {
       const m = mailboxOf(req, res);
-      if (!m) return;
+      if (!m) return null;
       const msg = m.messages.find((x) => x.id === req.params.id);
-      if (!msg) return res.status(404).json({ error: { code: 'ErrorItemNotFound', message: 'not found' } });
-      if (String(req.query.$select) !== 'internetMessageHeaders') return res.status(400).json({ error: { code: 'BadRequest', message: 'unexpected select' } });
-      res.json({ id: msg.id, internetMessageHeaders: msg.headers });
+      if (!msg) {
+        res.status(404).json({ error: { code: 'ErrorItemNotFound', message: 'The specified object was not found in the store.' } });
+        return null;
+      }
+      return msg;
+    };
+    graph.get('/users/:mb/messages/:id', (req, res) => {
+      const msg = findMsg(req, res);
+      if (!msg) return;
+      const select = String(req.query.$select ?? '').split(',');
+      const full: Record<string, unknown> = {
+        ...toGraph(msg),
+        internetMessageHeaders: msg.headers,
+        body: msg.body,
+        ...(msg.uniqueBody ? { uniqueBody: msg.uniqueBody } : {}),
+        ccRecipients: msg.cc.map((address) => ({ emailAddress: { name: address, address } })),
+      };
+      const out: Record<string, unknown> = { id: msg.id };
+      for (const f of select) if (f in full) out[f] = full[f];
+      res.json(out);
+    });
+    graph.get('/users/:mb/messages/:id/attachments', (req, res) => {
+      const msg = findMsg(req, res);
+      if (!msg) return;
+      if (String(req.query.$select ?? '').includes('contentBytes')) return res.status(400).json({ error: { code: 'BadRequest', message: 'no' } });
+      res.json({
+        value: msg.attachments.map((a) => ({
+          '@odata.type': ODATA_TYPE[a.kind ?? 'file'], id: a.id, name: a.name, contentType: a.contentType,
+          size: a.size ?? a.bytes.length, isInline: a.isInline,
+        })),
+      });
+    });
+    graph.get('/users/:mb/messages/:id/attachments/:aid', (req, res) => {
+      const msg = findMsg(req, res);
+      if (!msg) return;
+      const a = msg.attachments.find((x) => x.id === req.params.aid);
+      if (!a) return res.status(404).json({ error: { code: 'ErrorItemNotFound', message: 'not found' } });
+      this.attachmentDownloads.push(a.id);
+      const kind = a.kind ?? 'file';
+      res.json({
+        '@odata.type': ODATA_TYPE[kind], id: a.id, name: a.name, contentType: a.contentType, size: a.size ?? a.bytes.length,
+        isInline: a.isInline, ...(kind === 'file' ? { contentBytes: a.bytes.toString('base64'), contentId: a.contentId ?? null } : {}),
+      });
     });
 
     graph.post('/users/:mb/sendMail', (req, res) => {
@@ -240,6 +300,10 @@ export class FakeGraph {
       hasAttachments: false,
       isRead: false,
       headers: [{ name: 'Message-ID', value: `<${id}@mail.example.invalid>` }],
+      cc: [],
+      body: { contentType: 'html', content: `<html><body><p>${m.subject}</p></body></html>` },
+      uniqueBody: null,
+      attachments: [],
       ...m,
       changeSeq: ++this.seq,
     };
@@ -251,6 +315,12 @@ export class FakeGraph {
   touch(mailbox: string, id: string, patch: Partial<FakeMessage>): void {
     const msg = this.mailboxes.get(mailbox.toLowerCase())!.messages.find((x) => x.id === id)!;
     Object.assign(msg, patch, { changeSeq: ++this.seq });
+  }
+
+  /** The user deleted the message in Outlook after it was synced. */
+  deleteMessage(mailbox: string, id: string): void {
+    const box = this.mailboxes.get(mailbox.toLowerCase())!;
+    box.messages = box.messages.filter((x) => x.id !== id);
   }
 
   /** Every outstanding delta/skip token stops working (Graph answers 410 SyncStateNotFound). */
@@ -271,7 +341,7 @@ export class FakeGraph {
   }
 }
 
-function toGraph(m: FakeMessage) {
+function toGraph(m: FakeMessage): Record<string, unknown> {
   return {
     id: m.id,
     internetMessageId: m.internetMessageId,

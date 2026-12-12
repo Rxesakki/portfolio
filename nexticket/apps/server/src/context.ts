@@ -4,6 +4,7 @@ import type { TokenService } from './auth/tokens.js';
 import type { Env } from './config/env.js';
 import type { GraphClient } from './email/graph-client.js';
 import type { SecretBox } from './security/secret-box.js';
+import type { AttachmentStore } from './storage/attachment-store.js';
 import type { SettingsService } from './services/settings.js';
 
 /** Everything a router or service needs, created once at startup and passed down explicitly. */
@@ -18,6 +19,7 @@ export interface AppContext {
     | 'LOGIN_RATE_LIMIT_PER_MINUTE'
     | 'GRAPH_API_URL'
     | 'GRAPH_LOGIN_URL'
+    | 'STORAGE_DIR'
   >;
   pool: Pool;
   logger: Logger;
@@ -27,5 +29,7 @@ export interface AppContext {
   secrets: SecretBox;
   /** Microsoft Graph client (token cache shared across requests and the sync worker). */
   graph: GraphClient;
+  /** Attachment files on disk (metadata lives in ticket_attachments). */
+  storage: AttachmentStore;
   version: string;
 }

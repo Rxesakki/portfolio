@@ -71,6 +71,14 @@ const ResetBody = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('temporary'), temporaryPassword: z.string().max(256) }),
 ]);
 
+/**
+ * Tickets raised by email before this person had an account (or under their new address) are
+ * linked to them, so they appear in their portal. Only unlinked tickets are touched.
+ */
+async function linkTicketsByEmail(conn: Parameters<typeof setUserRole>[0], userId: number, email: string): Promise<void> {
+  await conn.query('UPDATE tickets SET requester_user_id = ? WHERE requester_user_id IS NULL AND requester_email = ?', [userId, email]);
+}
+
 async function setCategories(conn: Parameters<typeof setUserRole>[0], userId: number, codes: readonly string[]) {
   await conn.query('DELETE FROM engineer_categories WHERE user_id = ?', [userId]);
   if (codes.length) {
@@ -133,6 +141,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
         translateUserDuplicate(err);
       }
       await setUserRole(conn, id, body.role, auth.userId);
+      await linkTicketsByEmail(conn, id, body.email);
       if (body.role === 'IT_ENGINEER' && body.engineer) {
         await conn.query('UPDATE engineer_profiles SET skills = ?, max_open_tickets = ?, is_available = ? WHERE user_id = ?', [
           JSON.stringify(body.engineer.skills), body.engineer.maxOpenTickets, body.engineer.isAvailable ? 1 : 0, id,
@@ -164,12 +173,15 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     if (body.departmentId !== undefined) changes.department_id = body.departmentId;
     if (body.designation !== undefined) changes.designation = body.designation || null;
     if (body.phone !== undefined) changes.phone = body.phone || null;
-    try {
-      await ctx.pool.query('UPDATE users SET ? WHERE id = ?', [changes, id]);
-    } catch (err) {
-      if ((err as { code?: string }).code === 'ER_NO_REFERENCED_ROW_2') throw badRequest('Department does not exist');
-      translateUserDuplicate(err);
-    }
+    await withTransaction(ctx.pool, async (conn) => {
+      try {
+        await conn.query('UPDATE users SET ? WHERE id = ?', [changes, id]);
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ER_NO_REFERENCED_ROW_2') throw badRequest('Department does not exist');
+        translateUserDuplicate(err);
+      }
+      if (body.email !== undefined) await linkTicketsByEmail(conn, id, body.email);
+    });
     await writeAudit(ctx.pool, {
       actorUserId: auth.userId, action: 'user.updated', entityType: 'user', entityId: id,
       details: { fields: Object.keys(body), before: { email: before.email, username: before.username } }, req,

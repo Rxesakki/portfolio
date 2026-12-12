@@ -19,6 +19,9 @@ import { randomBytes as rb } from 'node:crypto';
 import { SecretBox } from '../src/security/secret-box.js';
 import { evaluateFilters, regexProblem, safeRegexTest, type FilterRule } from '../src/email/filters.js';
 import { GraphClient, mapMessage } from '../src/email/graph-client.js';
+import { htmlToText, stripQuotedReply, decodeEntities } from '../src/email/html.js';
+import { referencedIds, subjectTicketNumber } from '../src/email/processor.js';
+import { AttachmentStore, extensionOf, safeFileName } from '../src/storage/attachment-store.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -359,5 +362,77 @@ describe('Graph client', () => {
     await expect(g.deltaPage(creds, 'https://evil.example/v1.0/users/x')).rejects.toThrow(/outside Microsoft Graph/);
     await expect(g.deltaPage(creds, 'https://graph.microsoft.com.evil.example/v1.0/x')).rejects.toThrow(/outside Microsoft Graph/);
     expect(calls).toEqual([]);
+  });
+});
+
+// --- Phase 5: email content, threading helpers, attachment storage ----------------------------
+
+describe('email HTML to text', () => {
+  it('keeps readable structure and drops scripts, styles, comments and head', () => {
+    const html = `<html><head><title>T</title><style>p{color:red}</style></head><body>
+      <!-- tracking --><p>Hello&nbsp;team,</p><div>My <b>laptop</b> won&#39;t boot &amp; shows <i>&lt;error 0x7B&gt;</i>.</div>
+      <ul><li>Tried restart</li><li>Tried &#x2014; safe mode</li></ul><script>alert(1)</script>
+      <table><tr><td>Asset</td><td>LT-042</td></tr></table><img src="x" alt="screenshot"><br>Thanks</body></html>`;
+    expect(htmlToText(html)).toBe(
+      "Hello team,\nMy laptop won't boot & shows <error 0x7B>.\n- Tried restart\n- Tried — safe mode\nAsset LT-042\n[screenshot]\nThanks",
+    );
+  });
+  it('handles broken markup and decodes only valid entities', () => {
+    expect(htmlToText('a<script>never closed')).toBe('a');
+    expect(htmlToText('a <b unterminated')).toBe('a');
+    expect(htmlToText('x<!-- open comment')).toBe('x');
+    expect(decodeEntities('&#0; &#xD800; &#1114112; &bogus; &amp;')).toBe('   &bogus; &');
+    expect(htmlToText('<p>One</p>\n\n   <p>Two<br><br>Three</p>')).toBe('One\nTwo\n\nThree');
+  });
+  it('runs in linear time on hostile input', () => {
+    const t = Date.now();
+    htmlToText('<script'.repeat(200_000));
+    htmlToText('<a '.repeat(300_000));
+    htmlToText('<!--'.repeat(300_000));
+    htmlToText(`${'&amp'.repeat(300_000)}`);
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+  it('strips quoted history from replies', () => {
+    expect(stripQuotedReply('Still broken.\n\nOn Mon, 1 Dec 2026 at 10:00, Desk <d@x.invalid> wrote:\n> old text')).toBe('Still broken.');
+    expect(stripQuotedReply('Fixed, thanks\n-----Original Message-----\nFrom: Desk')).toBe('Fixed, thanks');
+    expect(stripQuotedReply('See below\nFrom: IT Desk\nSent: Monday\nTo: me\nold')).toBe('See below');
+    expect(stripQuotedReply('new line\n> quoted\nmore new')).toBe('new line\nmore new');
+  });
+});
+
+describe('threading helpers', () => {
+  it('collects referenced Message-IDs, In-Reply-To first', () => {
+    const h = new Map([['in-reply-to', '<b@x>'], ['references', '<a@x> <b@x>\r\n <c@x>']]);
+    expect(referencedIds(h)).toEqual(['<b@x>', '<c@x>', '<a@x>']);
+    expect(referencedIds(new Map())).toEqual([]);
+  });
+  it('finds a ticket number in a subject', () => {
+    expect(subjectTicketNumber('RE: [TKT-2026-000123] Printer')).toBe('TKT-2026-000123');
+    expect(subjectTicketNumber('re: tkt-2026-000123')).toBe('TKT-2026-000123');
+    expect(subjectTicketNumber('XTKT-2026-000123')).toBeNull();
+    expect(subjectTicketNumber('TKT-26-1')).toBeNull();
+    expect(subjectTicketNumber(null)).toBeNull();
+  });
+});
+
+describe('attachment storage', () => {
+  it('sanitises file names', () => {
+    expect(safeFileName('../../etc/passwd')).toBe('passwd');
+    expect(safeFileName(String.raw`C:\Users\x\report.pdf`)).toBe('report.pdf');
+    expect(safeFileName('a<b>c:"d|e?.txt')).toBe('a_b_c__d_e_.txt');
+    expect(safeFileName('  ..hidden. ')).toBe('hidden');
+    expect(safeFileName('')).toBe('attachment');
+    const long = safeFileName(`${'x'.repeat(300)}.pdf`);
+    expect(long).toHaveLength(255);
+    expect(long.endsWith('.pdf')).toBe(true);
+    expect(extensionOf('Invoice.PDF')).toBe('pdf');
+    expect(extensionOf('archive.tar.gz')).toBe('gz');
+    expect(extensionOf('README')).toBe('');
+  });
+  it('only resolves server-generated keys inside its root', () => {
+    const store = new AttachmentStore('/var/lib/nexticket/storage');
+    expect(() => store.resolve('../../etc/passwd')).toThrow();
+    expect(() => store.resolve('attachments/2026/12/../../../x')).toThrow();
+    expect(() => store.resolve('attachments/2026/12/0d8f1c3e-2b7a-4c1d-9e5f-1234567890ab')).not.toThrow();
   });
 });

@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-12
-**Current phase:** Phase 4 complete ✅ (against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 5 (automatic ticket generation).
+**Current phase:** Phase 5 complete ✅ (Phases 4–5 verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 6 (ticket management and email replies).
 
 ## Phase tracker
 
@@ -11,8 +11,8 @@
 | 2 | Authentication, users, roles, permissions | ✅ Complete, verified on MySQL 8.0.46 |
 | 3 | Backend API and database integration (tickets) | ✅ Complete, verified on MySQL 8.0.46 |
 | 4 | Outlook integration and email sync | ✅ Complete against simulated Graph; real tenant pending |
-| 5 | Automatic ticket generation | ⬜ Next |
-| 6 | Ticket management and email replies | ⬜ Not started |
+| 5 | Automatic ticket generation | ✅ Complete against simulated Graph; real tenant pending |
+| 6 | Ticket management and email replies | ⬜ Next |
 | 7 | Dashboard and analytics | ⬜ Not started |
 | 8 | SLA and notifications | ⬜ Not started |
 | 9 | Monthly reports and email scheduling | ⬜ Not started |
@@ -64,24 +64,38 @@ See `docs/EMAIL_SYNC.md` (it includes the Azure setup steps). Summary:
 - Filters: global or per-mailbox include/exclude rules (6 types), built-in detection of auto-replies, bulk and spam mail, and a reply-loop guard. Regex rules are checked for catastrophic patterns and each test is cut off after 50 ms. Dry-run endpoint. Duplicate global rules are now rejected (migration 009).
 - Background worker: per-mailbox interval, exponential backoff after failures (RECONNECT), health HEALTHY/WARNING/FAILED, sync logs with counts, manual sync, lease locks in `job_locks` so several server processes never sync the same mailbox at once, and runs interrupted by a crash are marked as such.
 
+## Phase 5: automatic ticket generation
+
+See `docs/EMAIL_SYNC.md` section 4. Summary:
+
+- Every accepted email becomes a ticket in the same sync run, mapped as Module 04 specifies: subject, body (HTML converted to text in one linear pass), sender (linked to a user and their department), received time as created time and ticket year, conversation and Message-ID references, default MEDIUM, keyword category. The email is the first message, with recipients and the raw HTML kept for "view original".
+- Replies are threaded by In-Reply-To/References, the ticket number in the subject, or the Outlook conversation. A match is used only if the sender is already part of the ticket; otherwise a new ticket notes what it referred to. Only the reply's new text is kept. A requester reply resumes a waiting ticket and reopens a recently completed one; after the reopen window it opens a new ticket that points back. Staff replies are internal and change no status.
+- Attachments: type and size checked before download, saved with server-generated keys outside the database, with SHA-256 and inline content ids. Skipped ones are listed in internal history. Partial downloads are cleaned up.
+- Retries: up to 5 attempts, a deleted email fails at once, emails that failed during sync are filtered on retry, and admins can retry a failed email or release a filtered one. At most 100 emails per run.
+- Tickets raised before a user had an account (or under their new email) are linked to them when the account is created or the email changes.
+
 ## Test results (2026-12-12, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
 |-------|--------|--------|
 | `npm run typecheck` / `npm run build` | ✅ | |
-| `test/unit.test.ts` | ✅ 39/39 | Phases 1–3 units plus: secret box (round trip, random IV, tampering, wrong purpose, wrong key), filter rules (every type, INCLUDE override, loop guard, Auto-Submitted, Precedence, SCL), rejected regex patterns, regex timeout on a catastrophic pattern, Graph message mapping, id validation, refusal to follow off-Graph links, HTTPS required in production |
-| `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints, concurrent ticket numbering (now 9 migrations) |
-| `test/auth.test.ts` | ✅ 32/32 | as before; the 401 sweep now also covers the 18 mailbox, sync and filter routes |
+| `test/unit.test.ts` | ✅ 47/47 | Phases 1–4 units plus: HTML to text (structure, scripts/styles/comments removed, entities, broken markup, source whitespace collapsed), linear time on hostile HTML, quoted-reply stripping, referenced Message-IDs, ticket number in subject, file-name sanitising, storage keys confined to the storage root |
+| `test/schema.test.ts` | ✅ 20/20 | schema, seeds, constraints, concurrent ticket numbering |
+| `test/auth.test.ts` | ✅ 32/32 | as before; the 401 sweep covers the two new email routes |
 | `test/tickets.test.ts` | ✅ 41/41 | as Phase 3 |
-| `test/email.test.ts` | ✅ 27/27 | against a simulated Graph server: secret encrypted and never returned or audited; validation and admin-only access; connection test, folders, test send; bad credentials reported without secrets or trace ids; sync with paging (8 mails, 3 pages), each filter path, In-Reply-To, importance and categories, read-only access (only GETs and token requests); incremental sync; a changed old mail is not re-recorded; cross-mailbox duplicate recorded once; only-unread; throttling and 503 retries; revoked token; expired sync state with no duplicates; unreadable message → FAILED row and PARTIAL run; hijacked paging link refused and not saved; backoff, FAILED after 3, RECONNECT, recovery; access-policy denial; one sync per mailbox (409), lease takeover after expiry, crashed-run cleanup; scheduler due logic and STARTUP/SCHEDULED triggers; engineer read-only access; filter rule CRUD, validation, dry run, per-mailbox rules, rules applied on next sync; delete guard; ledger and log integrity; no secret or token in any log line |
-| Mutation checks | ✅ | Phases 2–3 as before, plus eight Phase 4 protections switched off one at a time, each caught: token cache ignoring the secret (2 tests fail), link check before saving (3), link check before following (1), reply-loop guard (1), regex timeout (1), mailbox list permission (1), sync lock (2), delete guard (1) |
-| End-to-end on the built server | ✅ | Built server with the background worker on, simulated Graph as a separate process: 9 migrations, setup, add mailbox with sync on, connection test, the worker's STARTUP sync within ~15 s (1 PENDING, 1 FILTERED), mailbox HEALTHY, no errors and no secrets or tokens in the server log; scratch database dropped |
+| `test/email.test.ts` | ✅ 27/27 | as Phase 4, now also asserting that accepted mail becomes tickets in the same run |
+| `test/email-tickets.test.ts` | ✅ 20/20 | against the simulated Graph server: field mapping, requester linking with department, received time as created time, raw HTML kept, requester sees the ticket and conversation; outside senders and empty subjects; replies by In-Reply-To, subject number and conversation; reply text without quoted history; waiting → in progress; cc participant allowed; a stranger quoting a ticket number gets a new ticket; staff reply internal; reopen within the window and a new related ticket after it; attachments (stored, inline, path-traversal name cleaned, .exe/oversize/item skipped without download, hashes match the files); failed download leaves no files and retries; deleted email fails at once; retry limit and admin retry; headers failed then filtered on retry; admin release; linking when an account is created or its email changes; integrity (one ticket per email, one original message, the database refuses a duplicate message, every stored file accounted for and no stray files, sequence = tickets) |
+| Mutation checks | ✅ | Phases 2–4 as before, plus ten Phase 5 safeguards switched off one at a time, each caught: participant check, extension allow-list, size check before download, orphan file cleanup, reopen window, staff detection, script/style removal, late account linking, release permission, re-filter on retry |
+| End-to-end on the built server | ✅ | Built server with the background worker, simulated Graph as a separate process: the worker's first sync created a ticket from an email with an attachment (file on disk), threaded the reply onto it as a requester reply with only the new text, filtered a newsletter; history created → attachments_added → email_received; no errors and no secrets in the log; scratch database and storage removed |
 
-**Total: 159/159 tests passing.**
+**Total: 187/187 tests passing.**
 
 ### Bugs found and fixed by tests
 
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+- Phase 5 (found by its own tests):
+  - The HTML converter turned the indentation between tags into blank lines. Source whitespace is now collapsed as a browser would, and only tags create line breaks.
+  - An email that failed while being recorded was retried again within the same sync and counted twice. It now waits for the next run.
 - Phase 4 (found by its own tests):
   - Tokens were cached by tenant + client only, so a mailbox with a wrong secret passed the connection test on another mailbox's token. The cache key now includes a hash of the secret.
   - Global filter rules could be duplicated: the unique key included a NULL `mailbox_id`. Migration 009 fixes it.
@@ -96,12 +110,16 @@ See `docs/EMAIL_SYNC.md` (it includes the Azure setup steps). Summary:
 2. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed.
 3. Docker Desktop on the dev PC crashes at startup, so tests use MySQL in the WSL `Ubuntu-24.04` distro (see `docs/DATABASE.md`).
 4. Self-service "forgot password": outbound mail now works (Graph `sendMail`), but the email needs a link to a reset page, which comes with the UI. Admin-issued reset links work now.
-5. Tickets are linked to a requester account when the email matches at creation. Tickets raised before that person got an account stay unlinked; Phase 5 should link them when the account is created.
+5. ~~Unlinked tickets from people who get an account later~~ resolved in Phase 5: tickets are linked when the account is created or its email changes.
 6. `resolutionMinutes` is wall-clock time. Business-hours SLA time (calendar, holidays) is Phase 8, which fills `ticket_sla`.
-7. Attachments (Phase 6 with email) and outbound replies (Phase 6) are not in the API yet; the tables exist.
+7. Attachments from email are stored (Phase 5). Downloading them, uploading from the app, and outbound replies come in Phase 6. Malware scanning is not wired yet: every file is `scan_status = PENDING`.
 8. **Real Microsoft 365 test pending:** needs an Azure app registration (tenant id, client id, client secret, `Mail.Read` + `Mail.Send` with admin consent, ideally an application access policy). Steps are in `docs/EMAIL_SYNC.md`. Everything is tested against a simulated Graph server until then.
 9. Outlook desktop (COM) and delegated sign-in mailboxes are deferred to the Windows app (Phase 12); Graph app-only covers Microsoft 365.
 
-## Next phase (5)
+## Next phase (6)
 
-Automatic ticket generation: process PENDING ledger entries. Fetch the full message (body, attachments), convert HTML safely to text, and create the ticket (subject → title, body → description, sender → requester linked to a user by email, received time → created date, conversation and Message-ID references, default MEDIUM, keyword category). Append replies to the existing ticket by In-Reply-To or conversation id instead of opening new tickets; a requester reply reopens or resumes the ticket. Store attachments with size and type limits. Retry FAILED entries, let an admin release a filtered email, and link earlier tickets when a user account is created later.
+Ticket management and email replies (Modules 05, 06, 17):
+- Reply, reply all and forward from a ticket through Graph. Each needs explicit confirmation (draft, then approve and send; nothing goes out without approval), keeps the thread references (In-Reply-To, References, the `[TKT-…]` subject token) and records send status and time. The first reply sets the first-response time.
+- "View original email" with server-side sanitised HTML.
+- Attachment download with permission checks (requesters only see their own tickets' public files; infected files are blocked) and uploads with the same type and size limits.
+- "Mark completed" from the reply screen.
