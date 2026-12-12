@@ -110,7 +110,12 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     }
   }
   if (!res.ok) throw await toError(res);
-  if (opts.blob) return (await res.blob()) as T;
+  if (opts.blob) {
+    // Keep the server's file name (Content-Disposition) so saved files are named as the server intends.
+    const blob = await res.blob();
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+    return (name ? new File([blob], name, { type: blob.type }) : blob) as T;
+  }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }

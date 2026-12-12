@@ -4,6 +4,7 @@ import type { TokenService } from './auth/tokens.js';
 import type { Env } from './config/env.js';
 import type { GraphClient } from './email/graph-client.js';
 import type { SecretBox } from './security/secret-box.js';
+import type { ReportService } from './reports/service.js';
 import type { SlaService } from './sla/service.js';
 import type { AttachmentStore } from './storage/attachment-store.js';
 import type { SettingsService } from './services/settings.js';
@@ -34,5 +35,7 @@ export interface AppContext {
   storage: AttachmentStore;
   /** SLA engine (Module 12). */
   sla: SlaService;
+  /** Monthly reports (Modules 14-16). */
+  reports: ReportService;
   version: string;
 }

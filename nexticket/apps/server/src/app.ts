@@ -21,6 +21,8 @@ import { registerCatalogRoutes } from './routes/catalog.js';
 import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
 import { SecretBox } from './security/secret-box.js';
 import { SlaService } from './sla/service.js';
+import { ReportService } from './reports/service.js';
+import { registerAnalyticsExport, registerReportRoutes } from './routes/reports.js';
 import { registerSetupRoutes } from './routes/setup.js';
 import { registerNotificationRoutes, registerSlaRoutes } from './routes/sla-and-notifications.js';
 import { registerTicketMailRoutes } from './routes/ticket-mail.js';
@@ -39,6 +41,9 @@ export function buildContext(
   overrides: { graph?: GraphClient } = {},
 ): AppContext {
   const settings = new SettingsService(pool);
+  const secrets = new SecretBox(env.NEXTICKET_ENCRYPTION_KEY);
+  const graph = overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL });
+  const storage = new AttachmentStore(env.STORAGE_DIR);
   return {
     env,
     pool,
@@ -47,9 +52,10 @@ export function buildContext(
     tokens: new TokenService(env.JWT_ACCESS_SECRET, env.ACCESS_TOKEN_TTL_SECONDS),
     settings,
     sla: new SlaService(pool, settings, logger),
-    secrets: new SecretBox(env.NEXTICKET_ENCRYPTION_KEY),
-    graph: overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL }),
-    storage: new AttachmentStore(env.STORAGE_DIR),
+    reports: new ReportService(pool, graph, secrets, storage, logger),
+    secrets,
+    graph,
+    storage,
   };
 }
 
@@ -124,9 +130,11 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/email-filters', (r) => registerEmailFilterRoutes(r, ctx)),
     mount('/notifications', (r) => registerNotificationRoutes(r, ctx)),
     mount('/sla', (r) => registerSlaRoutes(r, ctx)),
+    mount('/reports', (r) => registerReportRoutes(r, ctx)),
   ];
   const dash = new SecureRouter(ctx, sessions, '/api/dashboard');
   const an = new SecureRouter(ctx, sessions, '/api/analytics');
+  registerAnalyticsExport(an, ctx); // before GET / so /export isn't shadowed
   registerAnalyticsRoutes(dash, an, ctx);
   app.use('/api/dashboard', dash.router);
   app.use('/api/analytics', an.router);

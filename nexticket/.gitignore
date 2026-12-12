@@ -6,6 +6,9 @@ coverage/
 .env
 .env.*
 !.env.example
-storage/
-backups/
+# Runtime data only (anchored, so source folders such as src/storage/ are not ignored)
+/storage/
+/apps/server/storage/
+/backups/
+/apps/server/backups/
 *.tsbuildinfo

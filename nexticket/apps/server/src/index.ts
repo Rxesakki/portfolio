@@ -34,6 +34,8 @@ async function main(): Promise<void> {
     ? [
         new IntervalWorker(pool, logger, 'sla', 60_000, () => ctx.sla.refresh()),
         new IntervalWorker(pool, logger, 'notifications', 10_000, () => new HistoryNotifier(pool, logger).run()),
+        // Monthly reports: long lease, since building a large month can take a while.
+        new IntervalWorker(pool, logger, 'reports', 60_000, () => ctx.reports.tick(), 900),
       ]
     : [];
 

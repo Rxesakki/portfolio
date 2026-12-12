@@ -1,13 +1,14 @@
 import { useState } from 'react';
+import { Download } from 'lucide-react';
 import { useSearchParams } from 'react-router';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import type { TicketStatus } from '@nexticket/shared';
-import { api, qs } from '../lib/api';
+import { api, qs, saveBlob } from '../lib/api';
 import { formatDay, formatMinutes, formatMonth, formatNumber, monthTicks, formatPct } from '../lib/format';
 import { BarList, ChartCard, ColumnChart, StatTile } from '../components/charts';
 import { PriorityBadge, StatusBadge } from '../components/badges';
 import { PageHeader } from '../components/layout';
-import { Button, Card, cx, ErrorState, Input, Segmented, Select, Skeleton } from '../components/ui';
+import { Button, Card, cx, ErrorState, Input, InlineError, Segmented, Select, Skeleton } from '../components/ui';
 
 interface Analytics {
   range: { preset: string; from: string; to: string; days: number };
@@ -74,6 +75,7 @@ export function AnalyticsPage() {
                 <Button type="submit">Apply</Button>
               </form>
             )}
+            {ready && <ExportButtons query={query} />}
           </div>
         }
       >
@@ -209,5 +211,22 @@ function Body({ d, granularity, setGranularity }: { d: Analytics; granularity: '
         )}
       </div>
     </>
+  );
+}
+
+/** Downloads what is on screen (same range and access) as a PDF or Excel file. */
+function ExportButtons({ query }: { query: Record<string, string | null | undefined> }) {
+  const exp = useMutation({
+    mutationFn: async (format: 'pdf' | 'xlsx') => {
+      const blob = await api.download(`/analytics/export${qs({ ...query, format })}`);
+      saveBlob(blob, blob instanceof File ? blob.name : `NexTicket_Analytics.${format}`);
+    },
+  });
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button icon={<Download className="size-4" />} busy={exp.isPending && exp.variables === 'pdf'} onClick={() => exp.mutate('pdf')}>PDF</Button>
+      <Button icon={<Download className="size-4" />} busy={exp.isPending && exp.variables === 'xlsx'} onClick={() => exp.mutate('xlsx')}>Excel</Button>
+      {exp.error ? <InlineError error={exp.error} /> : null}
+    </div>
   );
 }

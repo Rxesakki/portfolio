@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { BarChart3, Bell, LayoutDashboard, LogOut, Menu, Monitor, Moon, Settings, Sun, Ticket, X } from 'lucide-react';
+import { BarChart3, Bell, FileText, LayoutDashboard, LogOut, Menu, Monitor, Moon, Settings, Sun, Ticket, X } from 'lucide-react';
 import type { PermissionCode } from '@nexticket/shared';
 import { useAuth, useMe } from '../lib/auth';
 import { useTheme, type ThemeChoice } from '../lib/theme';
@@ -20,6 +20,7 @@ export const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/tickets', label: 'Tickets', icon: Ticket, anyOf: ['tickets.view_all', 'tickets.view_assigned', 'tickets.view_own'] },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, anyOf: ['analytics.view_all', 'analytics.view_engineering'] },
+  { to: '/reports', label: 'Reports', icon: FileText, anyOf: ['reports.view'] },
   { to: '/notifications', label: 'Notifications', icon: Bell, anyOf: ['notifications.view'] },
   { to: '/settings/sla', label: 'Settings', icon: Settings, anyOf: ['sla.manage'] },
 ];
