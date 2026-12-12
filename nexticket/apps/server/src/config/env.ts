@@ -49,11 +49,22 @@ const EnvSchema = z.object({
   /** Login attempts allowed per client IP + identifier per minute (account lockout applies too). */
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
 
+  /** Microsoft Graph endpoints. Override only for national clouds (e.g. graph.microsoft.us). */
+  GRAPH_API_URL: z.url().default('https://graph.microsoft.com/v1.0').transform((u) => u.replace(/\/+$/, '')),
+  GRAPH_LOGIN_URL: z.url().default('https://login.microsoftonline.com').transform((u) => u.replace(/\/+$/, '')),
+
   STORAGE_DIR: z.string().default('./storage'),
   BACKUP_DIR: z.string().default('./backups'),
   /** Disable background workers (e.g. for a pure API replica or in tests). */
   WORKERS_ENABLED: bool.default(true),
 }).superRefine((env, ctx) => {
+  if (env.NODE_ENV === 'production') {
+    for (const key of ['GRAPH_API_URL', 'GRAPH_LOGIN_URL'] as const) {
+      if (!env[key].startsWith('https://')) {
+        ctx.addIssue({ code: 'custom', path: [key], message: 'must use https in production' });
+      }
+    }
+  }
   if (env.NODE_ENV === 'production' && !env.NEXTICKET_SETUP_TOKEN) {
     ctx.addIssue({
       code: 'custom',

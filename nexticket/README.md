@@ -2,7 +2,7 @@
 
 Enterprise IT service desk that turns Outlook (Microsoft 365) support emails into tickets. It has Super Admin, IT Engineer and Normal User roles, central MySQL storage, analytics, SLA tracking and automated monthly reports.
 
-**Status:** Phases 1–3 of 12 complete. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+**Status:** Phases 1–4 of 12 complete. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ## Layout
 
@@ -10,7 +10,7 @@ Enterprise IT service desk that turns Outlook (Microsoft 365) support emails int
 packages/shared   enums, permission catalogue, ticket-number format
 apps/server       Express API + workers, SQL migrations, migration CLI
 deploy/           Docker / Compose / Nginx (test DB compose today)
-docs/             ARCHITECTURE.md, DATABASE.md, AUTH_AND_USERS_API.md, TICKETS_API.md
+docs/             ARCHITECTURE.md, DATABASE.md, AUTH_AND_USERS_API.md, TICKETS_API.md, EMAIL_SYNC.md
 ```
 
 ## Development

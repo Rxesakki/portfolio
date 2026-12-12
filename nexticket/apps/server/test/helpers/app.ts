@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import { pino } from 'pino';
 import { buildContext, createApp, type ContextEnv } from '../../src/app.js';
+import type { GraphClient } from '../../src/email/graph-client.js';
 
 export const TEST_SETUP_TOKEN = randomBytes(24).toString('base64url');
 export const TEST_JWT_SECRET = randomBytes(32).toString('base64');
+export const TEST_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 
 export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
   return {
@@ -16,11 +18,15 @@ export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
     LOGIN_RATE_LIMIT_PER_MINUTE: 1000,
     JWT_ACCESS_SECRET: TEST_JWT_SECRET,
     ACCESS_TOKEN_TTL_SECONDS: 900,
+    NEXTICKET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
+    // Unroutable by default: tests that need Graph pass the fake server's URLs.
+    GRAPH_API_URL: 'http://127.0.0.1:9/v1.0',
+    GRAPH_LOGIN_URL: 'http://127.0.0.1:9',
     ...overrides,
   };
 }
 
-export function buildTestApp(pool: Pool, overrides: Partial<ContextEnv> = {}) {
-  const ctx = buildContext(testEnv(overrides), pool, pino({ level: 'silent' }), 'test');
+export function buildTestApp(pool: Pool, overrides: Partial<ContextEnv> = {}, deps: { graph?: GraphClient } = {}) {
+  const ctx = buildContext(testEnv(overrides), pool, pino({ level: 'silent' }), 'test', deps);
   return { ctx, ...createApp(ctx) };
 }

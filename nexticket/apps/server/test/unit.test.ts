@@ -15,6 +15,10 @@ import { categorize } from '../src/services/categorize.js';
 import { allowedActions, canSeeTicket, fulltextTerms, resolutionMinutes, statusChangeProblem, visibilityPredicate } from '../src/services/tickets.js';
 import type { AuthContext } from '../src/security/access.js';
 import { istDate, likeContains } from '../src/lib/validation.js';
+import { randomBytes as rb } from 'node:crypto';
+import { SecretBox } from '../src/security/secret-box.js';
+import { evaluateFilters, regexProblem, safeRegexTest, type FilterRule } from '../src/email/filters.js';
+import { GraphClient, mapMessage } from '../src/email/graph-client.js';
 
 const validEnv = {
   DB_HOST: 'db',
@@ -127,6 +131,14 @@ describe('environment validation', () => {
       expect((err as Error).message).not.toContain('super-secret-value');
     }
   });
+  it('requires https Microsoft Graph endpoints in production', () => {
+    const prod = { ...validEnv, NODE_ENV: 'production', NEXTICKET_SETUP_TOKEN: 'x'.repeat(32) };
+    expect(parseEnv(prod).GRAPH_API_URL).toBe('https://graph.microsoft.com/v1.0');
+    expect(() => parseEnv({ ...prod, GRAPH_API_URL: 'http://graph.example/v1.0' })).toThrow(/GRAPH_API_URL: must use https/);
+    expect(() => parseEnv({ ...prod, GRAPH_LOGIN_URL: 'http://login.example' })).toThrow(/GRAPH_LOGIN_URL/);
+    expect(parseEnv({ ...validEnv, GRAPH_API_URL: 'http://127.0.0.1:9/v1.0/' }).GRAPH_API_URL).toBe('http://127.0.0.1:9/v1.0');
+  });
+
   it('requires a setup token in production', () => {
     expect(() => parseEnv({ ...validEnv, NODE_ENV: 'production' })).toThrow(/NEXTICKET_SETUP_TOKEN/);
     expect(parseEnv({ ...validEnv, NODE_ENV: 'production', NEXTICKET_SETUP_TOKEN: 'x'.repeat(32) }).NODE_ENV).toBe('production');
@@ -239,5 +251,113 @@ describe('ticket helpers', () => {
     expect(istDate.parse('2026-04-01').toISOString()).toBe('2026-03-31T18:30:00.000Z');
     expect(istDate.safeParse('2026-02-31').success).toBe(false);
     expect(istDate.safeParse('01-04-2026').success).toBe(false);
+  });
+});
+
+// --- Phase 4: secrets, filters, Graph mapping -----------------------------------------------
+
+describe('secret box (AES-256-GCM)', () => {
+  const box = new SecretBox(rb(32).toString('base64'));
+  it('round-trips and never stores plaintext', () => {
+    const enc = box.encrypt('s3cr3t-value', 'mailbox.client_secret');
+    expect(enc.includes(Buffer.from('s3cr3t-value'))).toBe(false);
+    expect(box.decrypt(enc, 'mailbox.client_secret')).toBe('s3cr3t-value');
+    expect(box.encrypt('same', 'p').equals(box.encrypt('same', 'p'))).toBe(false); // random IV
+  });
+  it('rejects tampering, the wrong purpose and the wrong key', () => {
+    const enc = box.encrypt('value', 'mailbox.client_secret');
+    const tampered = Buffer.from(enc);
+    tampered[tampered.length - 1]! ^= 1;
+    expect(() => box.decrypt(tampered, 'mailbox.client_secret')).toThrow();
+    expect(() => box.decrypt(enc, 'mailbox.refresh_token')).toThrow();
+    expect(() => new SecretBox(rb(32).toString('base64')).decrypt(enc, 'mailbox.client_secret')).toThrow();
+    expect(() => new SecretBox(rb(16).toString('base64'))).toThrow();
+  });
+});
+
+describe('email filter rules', () => {
+  const rule = (id: number, ruleType: FilterRule['ruleType'], pattern: string, action: FilterRule['action'] = 'EXCLUDE'): FilterRule =>
+    ({ id, ruleType, pattern, action, description: null });
+  const rules = [
+    rule(1, 'SENDER_CONTAINS', 'noreply'),
+    rule(2, 'SENDER_DOMAIN', 'spam.example'),
+    rule(3, 'SUBJECT_CONTAINS', 'Out of Office'),
+    rule(4, 'HEADER_PRESENT', 'List-Unsubscribe'),
+    rule(5, 'SUBJECT_REGEX', '^\\[ALERT\\]'),
+    rule(6, 'SENDER_EMAIL', 'noreply@monitoring.example', 'INCLUDE'),
+  ];
+  const own = new Set(['helpdesk@example.invalid']);
+  const h = (o: Record<string, string> = {}) => new Map(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));
+  const v = (from: string | null, subject = 'Help', headers = h()) => evaluateFilters({ senderEmail: from, subject, headers }, rules, own);
+
+  it('accepts ordinary support mail', () => {
+    expect(v('alice@example.invalid', 'Printer broken')).toEqual({ accept: true, reason: null, ruleId: null });
+  });
+  it('applies exclude rules by sender, domain (incl. subdomains), subject, header and regex', () => {
+    expect(v('NoReply@vendor.example').ruleId).toBe(1);
+    expect(v('x@mail.spam.example').ruleId).toBe(2);
+    expect(v('x@notspam.example').accept).toBe(true);
+    expect(v('a@example.invalid', 'out of office: back Monday').ruleId).toBe(3);
+    expect(v('a@example.invalid', 'News', h({ 'List-Unsubscribe': '<mailto:x>' })).ruleId).toBe(4);
+    expect(v('a@example.invalid', '[ALERT] disk').ruleId).toBe(5);
+  });
+  it('lets INCLUDE rules override exclusions and built-in detection, but never loops', () => {
+    expect(v('noreply@monitoring.example', 'Disk full', h({ 'Auto-Submitted': 'auto-generated' }))).toMatchObject({ accept: true, ruleId: 6 });
+    expect(v('helpdesk@example.invalid').accept).toBe(false);
+    expect(v(null).reason).toBe('No sender address');
+  });
+  it('detects automated, bulk and spam mail from headers', () => {
+    expect(v('a@example.invalid', 'x', h({ 'Auto-Submitted': 'auto-replied' })).reason).toMatch(/Auto-Submitted/);
+    expect(v('a@example.invalid', 'x', h({ 'Auto-Submitted': 'no' })).accept).toBe(true);
+    expect(v('a@example.invalid', 'x', h({ Precedence: 'bulk' })).reason).toMatch(/bulk/);
+    expect(v('a@example.invalid', 'x', h({ 'X-MS-Exchange-Organization-SCL': '6' })).reason).toMatch(/Spam/);
+    expect(v('a@example.invalid', 'x', h({ 'X-MS-Exchange-Organization-SCL': '1' })).accept).toBe(true);
+  });
+  it('rejects dangerous or invalid regular expressions', () => {
+    for (const bad of ['(a+)+$', '(\\w*)*x', '(a|aa)+', '(x|y){2,}', '(a)\\1', '(?=a)', '[', 'a*b*c*d*e*']) {
+      expect(regexProblem(bad), bad).not.toBeNull();
+    }
+    for (const ok of ['^\\[ALERT\\]', 'invoice\\s+#\\d+', '(re|fwd):', '(urgent)+', '[a-z]+ down']) {
+      expect(regexProblem(ok), ok).toBeNull();
+    }
+  });
+  it('a pathological subject against an accepted regex stays fast', () => {
+    const slow = rule(9, 'SUBJECT_REGEX', '\\s*\\s*\\s*x');
+    const t = Date.now();
+    evaluateFilters({ senderEmail: 'a@b.example', subject: ' '.repeat(5000), headers: null }, [slow], own);
+    expect(Date.now() - t).toBeLessThan(500);
+    // Even a classic catastrophic pattern is cut off (as "no match") instead of hanging.
+    const t2 = Date.now();
+    expect(safeRegexTest(/(a+)+$/, `${'a'.repeat(40)}!`)).toBe(false);
+    expect(Date.now() - t2).toBeLessThan(500);
+    expect(safeRegexTest(/^\[ALERT\]/iu, '[alert] disk')).toBe(true);
+  });
+});
+
+describe('Graph client', () => {
+  it('maps Graph messages, preferring from over sender', () => {
+    const m = mapMessage({
+      id: 'X', internetMessageId: '<a@b>', subject: 'S', importance: 'high', categories: ['Red'],
+      from: { emailAddress: { name: ' Alice ', address: 'Alice@Example.invalid ' } },
+      sender: { emailAddress: { address: 'delegate@example.invalid' } },
+      toRecipients: [{ emailAddress: { address: 'Desk@example.invalid' } }, { emailAddress: {} }],
+      receivedDateTime: '2026-12-01T10:00:00Z', hasAttachments: true, isRead: false,
+    });
+    expect(m).toMatchObject({ from: { name: 'Alice', address: 'alice@example.invalid' }, importance: 'HIGH', categories: ['Red'], hasAttachments: true });
+    expect(m.to).toEqual([{ name: null, address: 'desk@example.invalid' }]);
+    expect(m.receivedAt.toISOString()).toBe('2026-12-01T10:00:00.000Z');
+  });
+  it('validates tenant and client ids before building URLs, and never follows links off Graph', async () => {
+    const calls: string[] = [];
+    const g = new GraphClient({
+      apiUrl: 'https://graph.microsoft.com/v1.0', loginUrl: 'https://login.microsoftonline.com',
+      fetch: (async (u: string) => { calls.push(u); return new Response('{}', { status: 500 }); }) as unknown as typeof fetch,
+      sleep: async () => {}, maxRetries: 0,
+    });
+    await expect(g.getToken({ tenantId: '../evil', clientId: 'x', clientSecret: 's' })).rejects.toThrow(/not valid/);
+    const creds = { tenantId: 'contoso.onmicrosoft.com', clientId: '11111111-2222-4333-8444-555555555555', clientSecret: 's' };
+    await expect(g.deltaPage(creds, 'https://evil.example/v1.0/users/x')).rejects.toThrow(/outside Microsoft Graph/);
+    await expect(g.deltaPage(creds, 'https://graph.microsoft.com.evil.example/v1.0/x')).rejects.toThrow(/outside Microsoft Graph/);
+    expect(calls).toEqual([]);
   });
 });

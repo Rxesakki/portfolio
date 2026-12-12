@@ -12,16 +12,26 @@ import { requestContext } from './middleware/request-context.js';
 import { registerDepartmentRoutes, registerLogRoutes, registerRoleRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
+import { GraphClient } from './email/graph-client.js';
+import { EmailSyncService } from './email/sync.js';
 import { registerCatalogRoutes } from './routes/catalog.js';
+import { registerEmailFilterRoutes, registerEmailSyncRoutes, registerMailboxRoutes } from './routes/email.js';
+import { SecretBox } from './security/secret-box.js';
 import { registerSetupRoutes } from './routes/setup.js';
 import { registerTicketRoutes } from './routes/tickets.js';
 import { registerUserRoutes } from './routes/users.js';
 import { SecureRouter, type RouteRecord } from './security/access.js';
 import { SettingsService } from './services/settings.js';
 
-export type ContextEnv = AppContext['env'] & Pick<Env, 'JWT_ACCESS_SECRET' | 'ACCESS_TOKEN_TTL_SECONDS'>;
+export type ContextEnv = AppContext['env'] & Pick<Env, 'JWT_ACCESS_SECRET' | 'ACCESS_TOKEN_TTL_SECONDS' | 'NEXTICKET_ENCRYPTION_KEY'>;
 
-export function buildContext(env: ContextEnv, pool: Pool, logger: Logger, version: string): AppContext {
+export function buildContext(
+  env: ContextEnv,
+  pool: Pool,
+  logger: Logger,
+  version: string,
+  overrides: { graph?: GraphClient } = {},
+): AppContext {
   return {
     env,
     pool,
@@ -29,6 +39,8 @@ export function buildContext(env: ContextEnv, pool: Pool, logger: Logger, versio
     version,
     tokens: new TokenService(env.JWT_ACCESS_SECRET, env.ACCESS_TOKEN_TTL_SECONDS),
     settings: new SettingsService(pool),
+    secrets: new SecretBox(env.NEXTICKET_ENCRYPTION_KEY),
+    graph: overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL }),
   };
 }
 
@@ -37,6 +49,8 @@ export interface BuiltApp {
   /** Every API route with its declared access rule (used by tests and docs). */
   routes: RouteRecord[];
   sessions: SessionService;
+  /** Mailbox sync engine; the scheduler that drives it is started by index.ts when workers are enabled. */
+  emailSync: EmailSyncService;
 }
 
 export function createApp(ctx: AppContext): BuiltApp {
@@ -75,6 +89,7 @@ export function createApp(ctx: AppContext): BuiltApp {
   app.use('/api/health', healthRouter(pool, version));
 
   const sessions = new SessionService(pool, env.REFRESH_TOKEN_TTL_DAYS);
+  const emailSync = new EmailSyncService(pool, ctx.graph, ctx.secrets, logger);
   const mount = (path: string, register: (r: SecureRouter) => void): SecureRouter => {
     const r = new SecureRouter(ctx, sessions, `/api${path}`);
     register(r);
@@ -91,6 +106,9 @@ export function createApp(ctx: AppContext): BuiltApp {
     mount('/departments', (r) => registerDepartmentRoutes(r, ctx)),
     mount('/tickets', (r) => registerTicketRoutes(r, ctx)),
     mount('/catalog', (r) => registerCatalogRoutes(r, ctx)),
+    mount('/mailboxes', (r) => registerMailboxRoutes(r, ctx, emailSync)),
+    mount('/email-sync', (r) => registerEmailSyncRoutes(r, ctx)),
+    mount('/email-filters', (r) => registerEmailFilterRoutes(r, ctx)),
   ];
   const loginHistory = new SecureRouter(ctx, sessions, '/api/login-history');
   const audit = new SecureRouter(ctx, sessions, '/api/audit-logs');
@@ -101,5 +119,5 @@ export function createApp(ctx: AppContext): BuiltApp {
 
   app.use(notFoundHandler);
   app.use(errorHandler(logger));
-  return { app, routes: routers.flatMap((r) => r.routes), sessions };
+  return { app, routes: routers.flatMap((r) => r.routes), sessions, emailSync };
 }
