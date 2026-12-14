@@ -1,0 +1,125 @@
+# NexTicket production stack (Module 23). Start it with deploy/start.sh, which loads the
+# secrets from the fleet secret store into this process's environment only.
+#
+#   nginx (80/443, the only published ports) -> api (4000) -> mysql (3306)
+#                                                          -> clamav (3310)
+#
+# MySQL and ClamAV sit on an internal network with no route out and no published ports.
+# The API also joins "egress" to reach Microsoft 365; ClamAV to fetch signature updates.
+
+name: nexticket
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command:
+      - --default-time-zone=+00:00
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      # Every connection must use TLS (MySQL creates its own CA and server certificate).
+      - --require-secure-transport=ON
+    environment:
+      MYSQL_DATABASE: nexticket
+      MYSQL_USER: nexticket
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    secrets: [db_password, mysql_root_password]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$(cat /run/secrets/mysql_root_password)\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - clamav-db:/var/lib/clamav
+    networks: [backend, egress]
+
+  api:
+    build:
+      context: ..
+      target: api
+    image: nexticket-api:${NEXTICKET_VERSION:-latest}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_NAME: nexticket
+      DB_USER: nexticket
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      # Verified TLS to MySQL against the CA MySQL generated (its auto-made certificates don't
+      # name a host, so only the host name check is skipped).
+      DB_SSL: "true"
+      DB_SSL_CA: /var/lib/mysql-ca/ca.pem
+      DB_SSL_VERIFY_HOSTNAME: "false"
+      NEXTICKET_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      JWT_ACCESS_SECRET_FILE: /run/secrets/jwt_secret
+      NEXTICKET_SETUP_TOKEN_FILE: /run/secrets/setup_token
+      APP_PUBLIC_URL: https://${SERVER_NAME:?set SERVER_NAME in nexticket.env}
+      TRUST_PROXY_HOPS: "1"
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      WORKERS_ENABLED: "true"
+    secrets: [db_password, encryption_key, jwt_secret, setup_token]
+    volumes:
+      # Read-only, for ca.pem: MySQL's keys and data files are readable only by MySQL's own user.
+      - mysql-data:/var/lib/mysql-ca:ro
+      - ${DATA_DIR:-/srv/nexticket}/storage:/var/lib/nexticket/storage
+      - ${DATA_DIR:-/srv/nexticket}/backups:/var/lib/nexticket/backups
+    networks: [backend, egress]
+
+  web:
+    build:
+      context: ..
+      target: web
+    image: nexticket-web:${NEXTICKET_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SERVER_NAME: ${SERVER_NAME:?set SERVER_NAME in nexticket.env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ${TLS_DIR:-/etc/nexticket/tls}:/etc/nexticket/tls:ro
+      - ${DATA_DIR:-/srv/nexticket}/acme:/var/www/certbot:ro
+      - ${DATA_DIR:-/srv/nexticket}/desktop:/usr/share/nginx/desktop:ro
+    networks: [egress]
+
+networks:
+  backend:
+    internal: true
+  egress: {}
+
+volumes:
+  mysql-data:
+  clamav-db:
+
+# Filled from the environment of the process that runs `docker compose` (see start.sh);
+# mounted read-only under /run/secrets in the containers that list them.
+secrets:
+  db_password:
+    environment: NEXTICKET_DB_PASSWORD
+  mysql_root_password:
+    environment: NEXTICKET_MYSQL_ROOT_PASSWORD
+  encryption_key:
+    environment: NEXTICKET_ENCRYPTION_KEY
+  jwt_secret:
+    environment: NEXTICKET_JWT_SECRET
+  setup_token:
+    environment: NEXTICKET_SETUP_TOKEN

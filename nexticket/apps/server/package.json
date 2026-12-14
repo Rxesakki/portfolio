@@ -1,0 +1,52 @@
+{
+  "name": "@nexticket/server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NexTicket central API, workers and schedulers",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit.test.ts",
+    "test:db": "vitest run test/schema.test.ts",
+    "test:watch": "vitest",
+    "db:migrate": "tsx src/cli/migrate.ts up",
+    "db:status": "tsx src/cli/migrate.ts status",
+    "db:migrate:prod": "node dist/cli/migrate.js up",
+    "backup": "tsx src/cli/backup.ts",
+    "backup:prod": "node dist/cli/backup.js"
+  },
+  "dependencies": {
+    "@nexticket/shared": "1.0.0",
+    "@node-rs/argon2": "^2.2.2",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^9.0.0",
+    "jose": "^6.3.1",
+    "mysql2": "^3.26.4",
+    "pdfkit": "^0.21.0",
+    "pino": "^10.4.0",
+    "sanitize-html": "^2.18.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/pdfkit": "^0.17.7",
+    "@types/sanitize-html": "^2.16.2",
+    "@types/supertest": "^7.2.1",
+    "pino-pretty": "^13.2.0",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

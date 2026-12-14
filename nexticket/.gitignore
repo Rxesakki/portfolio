@@ -1,0 +1,27 @@
+node_modules/
+dist/
+release/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+# Runtime data only (anchored, so source folders such as src/storage/ are not ignored)
+/storage/
+/apps/server/storage/
+/backups/
+/apps/server/backups/
+*.tsbuildinfo
+
+# Deployment settings (copied from deploy/nexticket.env.example)
+/deploy/nexticket.env
+/deploy/data/
+
+# The Windows app icon and installer resources are sources, not build output.
+!/apps/desktop/build/
+
+# This PC's development settings and demo state (passwords, certificates): never committed.
+/.local/
+# Generated outputs (installer copies, test results, demo reports, screenshots); only the guide is kept.
+/artifacts/*
+!/artifacts/README.md
