@@ -18,15 +18,44 @@ export class ApiError extends Error {
 
 const REFRESH_KEY = 'nexticket.rt';
 
+/** Provided by the NexTicket Windows app (apps/desktop/src/preload.ts); absent in a browser. */
+export interface DesktopBridge {
+  platform: string;
+  secureStore: { getRefreshToken(): Promise<string | null>; setRefreshToken(token: string | null): Promise<boolean> };
+}
+export const desktopBridge = (): DesktopBridge | undefined => (globalThis as { nexticketDesktop?: DesktopBridge }).nexticketDesktop;
+/** The server keeps desktop sessions and web sessions apart (sessions list, audit). */
+export const clientType = (): 'DESKTOP' | 'WEB' => (desktopBridge() ? 'DESKTOP' : 'WEB');
+
+/**
+ * In a browser the refresh token lives in sessionStorage (gone when the window closes). In the
+ * Windows app it is kept by the app, encrypted with Windows data protection, so the sign-in
+ * survives a restart; a copy is held in memory for the current page.
+ */
+let desktopRefresh: string | null = null;
+
 export const tokenStore = {
   access: null as string | null,
-  getRefresh: () => sessionStorage.getItem(REFRESH_KEY),
-  setRefresh: (t: string | null) => (t ? sessionStorage.setItem(REFRESH_KEY, t) : sessionStorage.removeItem(REFRESH_KEY)),
+  getRefresh: () => (desktopBridge() ? desktopRefresh : sessionStorage.getItem(REFRESH_KEY)),
+  setRefresh: (t: string | null) => {
+    const bridge = desktopBridge();
+    if (bridge) {
+      desktopRefresh = t;
+      void bridge.secureStore.setRefreshToken(t).catch(() => undefined);
+    } else if (t) sessionStorage.setItem(REFRESH_KEY, t);
+    else sessionStorage.removeItem(REFRESH_KEY);
+  },
   clear() {
     this.access = null;
     this.setRefresh(null);
   },
 };
+
+/** Loads a sign-in kept by the Windows app (no-op in a browser). Call once at start-up. */
+export async function loadStoredSession(): Promise<void> {
+  const bridge = desktopBridge();
+  if (bridge) desktopRefresh = await bridge.secureStore.getRefreshToken().catch(() => null);
+}
 
 type Listener = () => void;
 const signedOutListeners = new Set<Listener>();
@@ -55,7 +84,7 @@ export function refreshSession(): Promise<boolean> {
       res = await fetch('/api/auth/refresh', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ refreshToken, clientType: 'WEB' }),
+        body: JSON.stringify({ refreshToken, clientType: clientType() }),
       });
     } catch {
       throw offlineError();

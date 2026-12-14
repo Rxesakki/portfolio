@@ -500,6 +500,21 @@ export function registerTicketMailRoutes(r: SecureRouter, ctx: AppContext): void
 
       const id = await ticketId(req);
       const stored = await ctx.storage.put(bytes);
+      // Scan now when a scanner is configured: an infected file is refused outright. If the
+      // scanner can't be reached the file stays PENDING and the scan worker retries it.
+      let scan: { status: 'PENDING' | 'CLEAN'; at: Date | null } = { status: 'PENDING', at: null };
+      if (ctx.scanner) {
+        const result = await ctx.scanner.scanFile(ctx.storage.resolve(stored.storageKey)).catch((err) => {
+          ctx.logger.warn({ source: 'malware-scan', err }, 'Upload could not be scanned now; it will be scanned later');
+          return null;
+        });
+        if (result && !result.clean) {
+          await ctx.storage.remove(stored.storageKey).catch(() => undefined);
+          ctx.logger.warn({ source: 'malware-scan', ticketId: id, userId: auth.userId, signature: result.signature }, 'Infected upload refused');
+          throw new HttpError(422, 'MALWARE_FOUND', 'File refused: the malware scanner found a threat in it');
+        }
+        if (result) scan = { status: 'CLEAN', at: new Date() };
+      }
       try {
         const attId = await withTransaction(ctx.pool, async (conn) => {
           const ticket = await lockTicket(conn, id, auth);
@@ -512,7 +527,7 @@ export function registerTicketMailRoutes(r: SecureRouter, ctx: AppContext): void
               ticket_id: id, uploaded_by: auth.userId, original_filename: name, storage_key: stored.storageKey,
               // The declared type is informational; downloads are served as octet-stream anyway.
               mime_type: String(req.get('x-file-type') ?? 'application/octet-stream').toLowerCase().replace(/[^a-z0-9.+/-]/g, '').slice(0, 127) || 'application/octet-stream',
-              size_bytes: stored.sizeBytes, sha256: stored.sha256, visibility: q.visibility, scan_status: 'PENDING',
+              size_bytes: stored.sizeBytes, sha256: stored.sha256, visibility: q.visibility, scan_status: scan.status, scanned_at: scan.at,
             },
           ]);
           await conn.query('UPDATE tickets SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [id]);

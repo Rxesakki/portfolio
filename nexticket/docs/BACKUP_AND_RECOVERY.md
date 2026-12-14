@@ -106,7 +106,7 @@ If a restore fails part-way, the message names the safety backup. Restore that b
 
 ## Off-server copies
 
-Backups protect against mistakes and corruption, but not against losing the server. Copy `BACKUP_DIR` to another machine regularly, for example a nightly `rsync` from the fleet's backup host. Phase 12 adds this to the deployment scripts. The files are encrypted, so the copy can live on ordinary storage; the key must not.
+Backups protect against mistakes and corruption, but not against losing the server. `deploy/backup-offsite.sh`, with its systemd timer, copies them to another machine every day. The copy is append-only: files removed by retention are kept on the target. The files are encrypted, so the copy can live on ordinary storage; the key must not. See `docs/DEPLOYMENT.md`.
 
 ## Tests
 

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PermissionCode } from '@nexticket/shared';
-import { api, ApiError, onSignedOut, refreshSession, request, tokenStore } from './api';
+import { api, ApiError, clientType, loadStoredSession, onSignedOut, refreshSession, request, tokenStore } from './api';
 import type { Me } from './types';
 
 type AuthState =
@@ -34,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let alive = true;
     (async () => {
       try {
+        await loadStoredSession();
         if (tokenStore.getRefresh() && (await refreshSession())) {
           await loadMe();
           return;
@@ -60,7 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (identifier: string, password: string) => {
       const res = await request<{ accessToken: string; refreshToken: string }>('POST', '/auth/login', {
-        body: { identifier, password, clientType: 'WEB' },
+        body: { identifier, password, clientType: clientType() },
         noRefresh: true,
       });
       tokenStore.access = res.accessToken;

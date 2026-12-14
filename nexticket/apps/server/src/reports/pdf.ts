@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import PDFDocument from 'pdfkit';
 import type { ReportData, ReportTicket } from './data.js';
+import { findScriptFonts, hasIndicScript, splitRuns } from './script-fonts.js';
 
 /**
  * Monthly report PDF (Module 14), drawn with PDFKit vector primitives.
@@ -60,6 +61,36 @@ export async function buildPdf(d: ReportData, env: Record<string, string | undef
   doc.registerFont('body', fonts.regular);
   doc.registerFont('bold', fonts.bold);
   const t = (s: string | null | undefined) => (fonts.unicode ? (s ?? '') : winAnsiSafe(s ?? ''));
+
+  // Indian scripts: each run of text is drawn with its script's font (see script-fonts.ts).
+  // Every doc.text call goes through here; plain Latin text takes the original path.
+  const scriptFonts = fonts.unicode ? findScriptFonts(fonts.regular) : new Map<string, { regular: string; bold: string }>();
+  for (const [name, f] of scriptFonts) {
+    doc.registerFont(`${name}-body`, f.regular);
+    doc.registerFont(`${name}-bold`, f.bold);
+  }
+  if (scriptFonts.size) {
+    let weight: 'body' | 'bold' = 'body';
+    const font = doc.font.bind(doc);
+    const text = doc.text.bind(doc) as (...a: unknown[]) => PDFKit.PDFDocument;
+    doc.font = ((name: string, ...rest: unknown[]) => {
+      if (name === 'body' || name === 'bold') weight = name;
+      return (font as (...a: unknown[]) => PDFKit.PDFDocument)(name, ...rest);
+    }) as typeof doc.font;
+    doc.text = ((s: unknown, ...args: unknown[]) => {
+      if (typeof s !== 'string' || !hasIndicScript(s)) return text(s, ...args);
+      const runs = splitRuns(s);
+      const options = (args.find((a) => typeof a === 'object' && a !== null) ?? {}) as Record<string, unknown>;
+      const [x, y] = args.filter((a) => typeof a === 'number') as number[];
+      runs.forEach((r, i) => {
+        font(r.script && scriptFonts.has(r.script) ? `${r.script}-${weight}` : weight);
+        const opts = { ...options, continued: i < runs.length - 1 ? true : Boolean(options.continued) };
+        if (i === 0 && x !== undefined) text(r.text, x, y, opts);
+        else text(r.text, opts);
+      });
+      return font(weight);
+    }) as typeof doc.text;
+  }
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));

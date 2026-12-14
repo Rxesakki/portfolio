@@ -553,3 +553,36 @@ describe('logs keep failed SQL out', () => {
     expect(lines[0]).toMatch(/ER_DUP_ENTRY/);
   });
 });
+
+describe('secrets from files (Docker secrets)', () => {
+  it('reads NAME_FILE, trims one trailing newline, and refuses both or unreadable files', async () => {
+    const { resolveFileSecrets } = await import('../src/config/env.js');
+    const files: Record<string, string> = { '/run/secrets/db': 'p@ss word\n', '/run/secrets/key': 'abc\r\n' };
+    const read = (p: string) => {
+      if (!(p in files)) throw new Error('ENOENT');
+      return files[p]!;
+    };
+    expect(resolveFileSecrets({ DB_PASSWORD_FILE: '/run/secrets/db', NEXTICKET_ENCRYPTION_KEY_FILE: '/run/secrets/key' }, read))
+      .toMatchObject({ DB_PASSWORD: 'p@ss word', NEXTICKET_ENCRYPTION_KEY: 'abc' });
+    expect(() => resolveFileSecrets({ DB_PASSWORD: 'x', DB_PASSWORD_FILE: '/run/secrets/db' }, read)).toThrow(/either DB_PASSWORD or DB_PASSWORD_FILE/);
+    expect(() => resolveFileSecrets({ JWT_ACCESS_SECRET_FILE: '/nope' }, read)).toThrow(/JWT_ACCESS_SECRET_FILE: cannot read/);
+    // The error never contains the value.
+    try {
+      resolveFileSecrets({ DB_PASSWORD: 'super-secret-value', DB_PASSWORD_FILE: '/run/secrets/db' }, read);
+    } catch (e) {
+      expect(String(e)).not.toMatch(/super-secret-value|p@ss/);
+    }
+  });
+});
+
+describe('report PDF scripts', () => {
+  it('splits text into runs by script, keeping spaces and joiners in their run', async () => {
+    const { splitRuns, hasIndicScript, scriptOf } = await import('../src/reports/script-fonts.js');
+    expect(hasIndicScript('Printer offline')).toBe(false);
+    expect(hasIndicScript('அருண் குமார்')).toBe(true);
+    expect(splitRuns('அருண் குமார் (EMP-204)')).toEqual([{ text: 'அருண் குமார் ', script: 'Tamil' }, { text: '(EMP-204)', script: null }]);
+    expect(splitRuns('Ravi रवि')).toEqual([{ text: 'Ravi ', script: null }, { text: 'रवि', script: 'Devanagari' }]);
+    expect(splitRuns('क्‍ष')).toEqual([{ text: 'क्‍ष', script: 'Devanagari' }]); // ZWJ stays inside
+    expect(['ಕ', 'മ', 'ગ', 'ਗ', 'ক', 'త'].map(scriptOf)).toEqual(['Kannada', 'Malayalam', 'Gujarati', 'Gurmukhi', 'Bengali', 'Telugu']);
+  });
+});

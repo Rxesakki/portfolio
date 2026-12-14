@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, onSignedOut, tokenStore } from './api';
+import { api, ApiError, loadStoredSession, onSignedOut, tokenStore } from './api';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -95,5 +95,36 @@ describe('API client', () => {
     expect(await api.get('/a').catch((e: ApiError) => e.code)).toBe('OFFLINE');
     expect(signedOut).not.toHaveBeenCalled();
     off();
+  });
+
+  it('inside the Windows app, the sign-in is kept by the app and the client says DESKTOP', async () => {
+    const kept: { token: string | null } = { token: 'stored-refresh-0000000000' };
+    (globalThis as Record<string, unknown>).nexticketDesktop = {
+      platform: 'windows',
+      secureStore: {
+        getRefreshToken: async () => kept.token,
+        setRefreshToken: async (t: string | null) => { kept.token = t; return true; },
+      },
+    };
+    try {
+      sessionStorage.clear();
+      await loadStoredSession();
+      expect(tokenStore.getRefresh()).toBe('stored-refresh-0000000000');
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        if (url === '/api/auth/refresh') return json(200, { accessToken: 'new', refreshToken: 'rotated-refresh-11111111' });
+        return json(200, { ok: true });
+      }));
+      await api.get('/a');
+      expect(JSON.parse(String(calls.find((c) => c.url === '/api/auth/refresh')!.init.body))).toEqual({ refreshToken: 'stored-refresh-0000000000', clientType: 'DESKTOP' });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(kept.token).toBe('rotated-refresh-11111111');
+      expect(sessionStorage.length).toBe(0); // nothing in the page's own storage
+      tokenStore.clear();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(kept.token).toBeNull();
+    } finally {
+      delete (globalThis as Record<string, unknown>).nexticketDesktop;
+    }
   });
 });

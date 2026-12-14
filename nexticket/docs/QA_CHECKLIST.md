@@ -5,7 +5,7 @@ Each item from the spec's testing module, with the automated tests that cover it
 **Status:**
 - ✅ covered by automated tests
 - 🟡 covered against the simulated Graph; a real-tenant check is still pending (Azure app registration)
-- ⏳ Phase 12 (Windows app)
+- 🟠 needs a manual check on a real machine
 
 ## Outlook
 
@@ -71,9 +71,27 @@ Each item from the spec's testing module, with the automated tests that cover it
 
 | Item | Status | Notes |
 |---|---|---|
-| EXE build, installation, startup | ⏳ | Phase 12 |
-| Outlook reconnection | ⏳ | Phase 12 for the desktop client; the server's own reconnection is tested above |
-| API reconnection | ⏳ | Phase 12. The web client already keeps the session through a dropped connection (`apps/web/src/lib/api.test.ts`) |
+| EXE build | ✅ | `NexTicket-Setup.exe` built by electron-builder (NSIS wizard, shortcuts, per user) |
+| Startup | ✅ | packaged `NexTicket.exe --smoke-test=…`: starts, loads the server, signs in, keeps the sign-in encrypted (DPAPI) and still signed in after a reload; an unreachable server fails the test |
+| Installation | 🟠 | not run on this PC (it changes Start menu, shortcuts and the uninstall list); to be checked by the owner on a test PC |
+| Outlook reconnection | ✅ | server side: `email.test.ts` › resilience (token renewal, back-off, recovery). The desktop app does not use Outlook (Microsoft 365 is read by the server through Graph; see `docs/DESKTOP.md`) |
+| API reconnection | ✅ | offline screen with automatic retry (desktop); `apps/web/src/lib/api.test.ts` (session kept through dropped connections and busy servers) |
+
+## Deployment (Phase 12)
+
+A 35-point script checked the Docker stack, plus 4 further checks:
+- HTTPS and security headers;
+- network isolation of MySQL;
+- TLS to MySQL on every connection;
+- no secrets in container environments;
+- forged proxy headers ignored;
+- real ClamAV scanning (the EICAR test file refused);
+- Indian scripts in report PDFs;
+- backups, the command line and the off-site copy;
+- clean logs;
+- the update channel, maintenance commands, and a documented restore.
+
+See `docs/DEPLOYMENT.md`.
 
 ## Security testing (Phase 11)
 

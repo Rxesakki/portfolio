@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-14
-**Current phase:** Phase 11 complete ✅ (email features verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 12 (Windows EXE packaging and Ubuntu deployment).
+**Current phase:** All 12 phases complete ✅. Ready for the owner to deploy on the server fleet. Still open: the real Microsoft 365 tenant test (needs an Azure app registration), code signing for the Windows installer, and the installation check on a test PC.
 
 ## Phase tracker
 
@@ -18,7 +18,7 @@
 | 9 | Monthly reports and email scheduling | ✅ Complete, verified in the browser; real tenant pending |
 | 10 | System monitoring and backup | ✅ Complete, verified in the browser and on the command line |
 | 11 | Security testing and QA | ✅ Complete: 3 independent reviews, access matrix, all findings fixed or recorded |
-| 12 | Windows EXE packaging and Ubuntu deployment | ⬜ Next |
+| 12 | Windows EXE packaging and Ubuntu deployment | ✅ Complete: stack verified in Docker (WSL), installer built and smoke-tested; installer not yet signed |
 
 ## Phase 1: database and skeleton
 
@@ -185,6 +185,34 @@ See `docs/SECURITY.md` (controls, findings and fixes, accepted risks) and `docs/
   - the exact route list a Normal User can reach.
 - Migration 013. `npm audit`: 0 vulnerabilities.
 
+## Phase 12: Windows app and Ubuntu deployment
+
+See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
+
+**Ubuntu deployment (Module 23):**
+- **Multi-stage `Dockerfile`:** an API image (Node 24, tini, Noto fonts, unprivileged user, health check, migrations on start, maintenance commands via `run`) and a web image (Nginx).
+- **`deploy/docker-compose.yml`:**
+  - Nginx is the only published service; MySQL 8.4 and ClamAV sit on an internal network;
+  - TLS is required between the API and MySQL, verified against MySQL's own CA;
+  - secrets are Docker secrets loaded from `fleet-secret` by `start.sh`, never written to files.
+- **Nginx:** HTTPS (TLS 1.2/1.3), HSTS, `frame-ancestors`/`X-Frame-Options`, no version, access log without query strings, forged `X-Forwarded-For` replaced, SPA fallback, asset caching, `/desktop/` update channel.
+- **Scripts:**
+  - `init-secrets.sh` creates any missing secrets in the fleet store and never overwrites them;
+  - `start.sh`;
+  - `backup-offsite.sh` with a systemd timer (append-only rsync).
+- **Server:**
+  - `*_FILE` secrets;
+  - **ClamAV attachment scanning**: uploads scanned on arrival (infected refused), a background worker for inbound mail and retries, a System Health check, and admin alerts;
+  - **report PDFs in Indian scripts**: runs of Tamil, Devanagari and six more scripts are drawn with their own Noto fonts, so mixed text works.
+
+**Windows app (Module 22, `apps/desktop`):**
+- Electron shell around the central server; `NexTicket-Setup.exe` built by electron-builder (NSIS wizard, shortcuts, per user).
+- First-run server address (HTTPS only); sign-in kept encrypted with Windows DPAPI and served only to the server's own pages.
+- Navigation locked to the server; offline screen with automatic reconnection.
+- Logs (14 days, tokens removed); start at Windows sign-in; graceful shutdown.
+- Update-ready (`electron-updater` from the server's `/desktop/`); a smoke-test mode.
+- The web app uses the desktop bridge when present: the sign-in is kept and the client type is DESKTOP.
+
 ## Test results (2026-12-14, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
@@ -198,18 +226,32 @@ See `docs/SECURITY.md` (controls, findings and fixes, accepted risks) and `docs/
 | `apps/server` `test/access-matrix.test.ts` | ✅ 12/12 | every route as every role (403 before any input is read); no 5xx for hostile input on any route, for any role or without a token; malformed JSON; reviewed rule inventory; the Normal User route list |
 | `apps/server` `test/auth-hardening.test.ts` | ✅ 13/13 | concurrent guesses limited to the allowed tries whatever the spelling; lock expiry; one answer for unknown, wrong, locked and inactive; rate limits ignore case and spaces; refresh limited per session (four people behind one IP); reset links voided by a password change; absolute session lifetime; Super Admin accounts safe from delegated user admins; no self role change; delegation still works for ordinary accounts; forgot password (emailed single-use link, sessions signed out, same answer for every account, newer link replaces older) |
 | Phase 11 additions elsewhere | ✅ | sender authentication (unit), forged staff and requester senders, DMARC-passed outside mail, the switch-off setting; forwards hidden from requesters; analytics export dates; SQL redaction in logs; Unicode byte-for-byte backups and content hashes |
-| `apps/web` | ✅ 25/25 | as Phase 10 plus forgot password, the reset page (token from the fragment, removed from the address bar, mismatch check, invalid link), and the session surviving network failures and busy servers |
+| `apps/server` `test/malware.test.ts` | ✅ 5/5 | ClamAV protocol (ping, clean, found with the marker split across chunks, scanner error, unreachable); clean upload CLEAN, infected upload refused with nothing left behind; scanner down → PENDING, then the worker finds it INFECTED, the download is blocked and the admin alerted; errors retried after an hour; health check not configured / healthy / failed |
+| Phase 12 additions elsewhere | ✅ | secrets from `*_FILE` (trimmed, both-set refused, unreadable file refused, no values in errors); script runs for report PDFs (8 scripts, joiners, mixed text) |
+| `apps/desktop` | ✅ 6/6 | server address rules (https only, localhost http, no credentials or paths), settings parsing, navigation lock (server in app, other links to the browser, `file:`/`javascript:`/custom protocols refused, look-alike hosts), sign-in served only to the server's pages, daily logs without tokens and with old files removed |
+| `apps/web` | ✅ 26/26 | as Phase 11 plus the desktop bridge (sign-in kept by the app, DESKTOP client type, nothing in page storage) |
+| Deployment stack (Phase 12) | ✅ 35 + 4 | in WSL Docker on a clean stack: see `docs/DEPLOYMENT.md` › Checks after deployment; plus the update manifest served, maintenance commands without a second server, a documented restore bringing deleted tickets back, and the stack healthy afterwards |
+| Windows app (Phase 12) | ✅ | the packaged `NexTicket.exe` smoke test: loads the server, desktop bridge present, signs in, the sign-in stored encrypted, still signed in after a reload, server records DESKTOP sessions; an unreachable server fails (exit 1). Not yet: installing `NexTicket-Setup.exe` on a test PC |
+| `apps/web` (Phase 11) | ✅ 25/25 | as Phase 10 plus forgot password, the reset page (token from the fragment, removed from the address bar, mismatch check, invalid link), and the session surviving network failures and busy servers |
 | Mutation checks | ✅ | earlier phases as before; Phase 11: sender verification (two caught, one equivalent: staff status is already gated by the participant check), the route inventory (weakening one rule fails two tests). Fifteen Phase 10 safeguards switched off one at a time, each caught (restore confirmation, database version check, generated columns left out, history kept on restore, row-count check, checksum check, keep-newest retention, retry wait, safety backup, retention in the daily run, bearer scrubbing, sensitive field masking, request lines skipped, worker lateness, heartbeat recording). Two first slipped through and got new tests; one more is equivalent (the failure-alert condition is already implied). Eight Phase 9 safeguards switched off one at a time, each caught (once-per-month key, retry wait, retry limit, 3 MB limit, status at month end, requester data for admins only, formula-safe Excel text, future months). The retry wait first slipped through; its test now uses the database clock. Also twelve Phase 8 safeguards switched off one at a time, each caught (holidays, pause, on-target rule, actor exclusion, inactive users, settle window, breach alert once, fixed targets, SLA hidden from requesters, own notifications only, no re-sending, database-clock stamps). Four of these first slipped through; new tests now cover them |
 | In the browser (Phase 11) | ✅ | Scratch database seeded through the API. "Forgot password?" from the sign-in page, the confirmation, and the reset email received by the simulated mailbox, with no link or token in the server log. A reset link opened the reset page, which removed the token from the address bar; the new password then signed in. A forged email using an engineer's address became its own ticket, not linked to the account, and marked "Sender not verified" in the conversation. Scratch database removed |
 | In the browser and command line (Phase 10) | ✅ | API with workers on, the simulated Microsoft 365 server and a scratch database seeded through the API: Health showed all eight checks with live data (the daily backup had already run by itself; the report email off as a Warning); Logs listed and expanded entries; Back up now made a verified backup; restore dialog shows the command. Command line: `verify` refused a backup made with another key; `create`, `list`; `restore` refused while the service ran and with a wrong confirmation, then restored 38 tables after a safety backup, undoing a deleted ticket and a changed title; afterwards Health correctly reported the test mailbox's secret as undecryptable under the new key (the documented key requirement) and history showed the "Before restore" backup; no script errors; scratch database removed |
 | In the browser (Phase 9) | ✅ | API with workers on and the simulated Microsoft 365 server, scratch database seeded through the API: saved the schedule (sender, two To, one Cc) and saw the next run; sent a test email; generated November 2026 with email: the simulated mailbox received the right subject, receivers and both files; report detail shows month-end figures, previous month, sender, receivers and the attempt; history lists files and email status; the PDF was rendered and checked page by page (tiles, comparison, trend chart, tables continuing across pages with headers, footers); Analytics Excel export downloaded; a regenerated report matched Analytics for the same month exactly; no script errors; scratch database removed |
 | In the browser (Phase 8) | ✅ | API with workers on, a scratch database seeded through the API: SLA column and states in the ticket list; a ticket showing first response Met and resolution Overdue; notification badge and page filled by the background worker ("New ticket", requester reply, then SLA breaches after the SLA worker's pass); clicking a notification opens the ticket and marks it read; Settings → SLA: saved a target, added a holiday, targets shown in business hours; no script or server errors; scratch database removed afterwards |
 
-**Total: 361/361 tests passing (336 server, 25 web).**
+**Total: 375/375 tests passing (343 server, 26 web, 6 desktop), plus the 39 deployment checks and the Windows app smoke test.**
 
 ### Bugs found and fixed by tests
 
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+- Phase 12 (found by running the real stack):
+  - **MySQL 8.4 refused the API's password sign-in without TLS** (`caching_sha2_password`). Fixed with TLS required to MySQL and verified against MySQL's CA. The server's refusal to fetch an RSA key over plain TCP was correct.
+  - **The Docker build missed `tsconfig.base.json`.**
+  - **Nginx's default access log**, with query strings, was still written alongside the new format.
+  - **Report PDFs showed Tamil names as empty boxes.** Noto Sans has no Indian scripts, and the script fonts have no Latin letters. Fixed by drawing each script run in its own font; checked page by page.
+  - **`docker compose run api <command>` would have started a second API** instead of the command.
+  - **`init-secrets.sh` relied on a guessed `fleet-secret list` format** and could have overwritten an existing encryption key. It now checks with `fleet-secret get`.
+  - **The portfolio repository's `build/` ignore rule hid the Windows app icon.**
 - Phase 11 (found by the reviews and confirmed by tests that failed first):
   - **Sign-in lockout race:** concurrent guesses were all checked before any failure was recorded.
   - **Rate limits:** sign-in was keyed on the raw identifier, so case and spaces made new buckets; refresh was keyed per office IP.
@@ -269,20 +311,40 @@ See `docs/SECURITY.md` (controls, findings and fixes, accepted risks) and `docs/
 4. ~~Self-service "forgot password"~~ resolved in Phase 11: emailed single-use link and a reset/invitation page. Needs `APP_PUBLIC_URL` and a connected mailbox to send from.
 5. ~~Unlinked tickets from people who get an account later~~ resolved in Phase 5: tickets are linked when the account is created or its email changes.
 6. `resolutionMinutes` is wall-clock time. Business-hours SLA time (calendar, holidays) is Phase 8, which fills `ticket_sla`.
-7. Malware scanning is not wired yet: every file is `scan_status = PENDING` (downloads allowed, INFECTED blocked). Not done in Phases 10–11: a scanner (ClamAV) belongs in the Phase 12 server image, and the hook will be wired then.
+7. ~~Malware scanning~~ done in Phase 12 (ClamAV). Was: every file is `scan_status = PENDING` (downloads allowed, INFECTED blocked). Not done in Phases 10–11: a scanner (ClamAV) belongs in the Phase 12 server image, and the hook will be wired then.
 8. **Real Microsoft 365 test pending:** needs an Azure app registration (tenant id, client id, client secret, `Mail.Read` + `Mail.Send` with admin consent, ideally an application access policy). Steps are in `docs/EMAIL_SYNC.md`. Everything is tested against a simulated Graph server until then.
-9. Outlook desktop (COM) and delegated sign-in mailboxes are deferred to the Windows app (Phase 12); Graph app-only covers Microsoft 365.
+9. **Outlook COM in the desktop app: not built, by decision.** All mailboxes are Microsoft 365 and the server reads them through Graph, which needs no Outlook and works with every PC off. A COM component would only be needed for on-premises Exchange or PST-only mailboxes.
 10. Outbound attachments are limited to 3 MB per email (Graph's inline limit); larger files need Graph upload sessions (not yet). This applies to replies and to report emails; an oversized report is not sent and the reason is logged.
 11. A reply stuck in QUEUED (server crashed between approval and Graph's answer) is not resent automatically, to avoid a double send. System Health now flags it after 10 minutes; a screen to resolve it (mark sent / send again) is still to come.
-12. Report PDFs need a Unicode font on the server for non-Latin names (`REPORT_FONT_PATH`, or DejaVu/Noto installed). The Phase 12 image must include one.
+12. ~~Report PDF fonts~~ done in Phase 12: the image has Noto fonts, and Indian scripts are drawn with their own fonts (mixed text works). Other scripts (for example Arabic or CJK) would need their Noto fonts added the same way.
 13. **Keep `NEXTICKET_ENCRYPTION_KEY` safe and unchanged.** Backups and stored mailbox secrets can only be read with it. It belongs in the fleet's secret store, apart from the backups.
 14. Restore is a server command by design (destructive; the service must be stopped). The web page shows the exact command.
-15. Backups stay on the server until Phase 12 adds an off-server copy (e.g. nightly rsync to the fleet's backup host).
-16. **Phase 11 accepted risks** (details in `docs/SECURITY.md`): clickjacking headers and the trusted-proxy setup come with Nginx in Phase 12; refresh token in sessionStorage (an HttpOnly cookie is being considered for Phase 12); a duplicated browser tab signs both tabs out; `style-src 'unsafe-inline'` for charts; engineers see all tickets by default (policy).
+15. ~~Off-server backups~~ done in Phase 12: `deploy/backup-offsite.sh` and its systemd timer. The owner sets `OFFSITE_TARGET` (for example a backup folder on another fleet node).
+16. **Accepted risks** (details in `docs/SECURITY.md`; the clickjacking and trusted-proxy items were done in Phase 12):
+    - the web client's refresh token is in `sessionStorage` (the Windows app uses DPAPI);
+    - a duplicated browser tab signs both tabs out;
+    - `style-src 'unsafe-inline'` for charts;
+    - engineers see all tickets by default (policy).
 17. The ticket Details panel shows a forged sender's display name; the "Sender not verified" mark is in the conversation only.
+18. **The Windows installer isn't code-signed.** SmartScreen will warn until it is: a code-signing certificate (or Azure Trusted Signing) is needed. The installer hasn't been run on a test PC yet; that's the owner's check.
+19. **Docker Engine was installed in the dev PC's WSL Ubuntu** (`docker.io`, `docker-compose-v2`, `docker-buildx`) to verify the stack. It's not needed for development; remove it with `sudo apt remove docker.io docker-compose-v2 docker-buildx`.
+20. Users & Teams admin screens (web) are not built: users are managed through the API (Phase 2). Admin-issued reset and invitation links can be completed in the web app since Phase 11.
 
-## Next phase (12)
+## Handover: what the owner does next
 
-Windows EXE packaging and Ubuntu deployment (Modules 22–23):
-- Docker image (with a Unicode font for report PDFs), Docker Compose, Nginx with HTTPS, `frame-ancestors`/`X-Frame-Options`, API reachable only through Nginx, database migrations, backup scripts with an off-server copy, deployment documentation for the owner's server fleet.
-- Windows desktop app (NexTicket-Setup.exe): installer, shortcuts, persistent settings, secure credential storage, logging, auto start, graceful shutdown, update-ready; API and Outlook reconnection.
+1. **Choose the server** in the fleet; then follow `docs/DEPLOYMENT.md`:
+   - `init-secrets.sh`;
+   - fill in `nexticket.env`;
+   - TLS certificate;
+   - `start.sh`;
+   - first Super Admin with the setup token.
+2. **Azure app registration** for Microsoft 365 (see `docs/EMAIL_SYNC.md`). Then add the mailbox and run the real-tenant checks, including `email.require_verified_sender` with real headers.
+3. **Off-site backups:** set `OFFSITE_TARGET` and enable the timer.
+4. **Windows app:**
+   - code-sign `NexTicket-Setup.exe`;
+   - install it on a test PC;
+   - publish it in `DATA_DIR/desktop` for updates.
+5. **Optional follow-ups:**
+   - Users & Teams screens;
+   - an HttpOnly-cookie session for the web client;
+   - showing the unverified-sender mark in the ticket Details panel.

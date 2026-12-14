@@ -237,7 +237,7 @@ describe('heartbeats and System Health', () => {
     const res = await as(admin).get('/api/system/health');
     expect(res.status).toBe(200);
     const keys = res.body.checks.map((c: { key: string }) => c.key);
-    expect(keys).toEqual(['api', 'database', 'outlook', 'email_sync', 'workers', 'reports', 'disk', 'backups']);
+    expect(keys).toEqual(['api', 'database', 'outlook', 'email_sync', 'workers', 'reports', 'disk', 'backups', 'malware']);
     const by = Object.fromEntries(res.body.checks.map((c: { key: string; status: string }) => [c.key, c]));
     expect(by.api.status).toBe('HEALTHY');
     const latest = Number((await rows('SELECT MAX(version) AS v FROM schema_migrations'))[0]!.v);

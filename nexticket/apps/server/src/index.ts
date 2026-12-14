@@ -11,6 +11,7 @@ import { LogStore } from './system/log-store.js';
 import { releaseHeartbeats } from './system/heartbeat.js';
 import { PROCESS_OWNER_ID } from './db/job-lock.js';
 import { Maintenance } from './system/maintenance.js';
+import { AttachmentScanWorker } from './storage/malware-scanner.js';
 
 const VERSION = process.env.npm_package_version ?? '1.0.0';
 
@@ -46,6 +47,7 @@ async function main(): Promise<void> {
         // Daily backup and retention; a large backup can take a while.
         new IntervalWorker(pool, logger, 'backups', 60_000, () => ctx.backups.tick(), 3600),
         new IntervalWorker(pool, logger, 'maintenance', 300_000, () => new Maintenance(pool, ctx.settings, ctx.health).run()),
+        new IntervalWorker(pool, logger, 'malware-scan', 30_000, () => new AttachmentScanWorker(pool, ctx.storage, ctx.scanner, logger).run(), 600),
       ]
     : [];
 

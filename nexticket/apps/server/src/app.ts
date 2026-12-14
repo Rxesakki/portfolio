@@ -25,6 +25,7 @@ import { SecretBox } from './security/secret-box.js';
 import { SlaService } from './sla/service.js';
 import { ReportService } from './reports/service.js';
 import { BackupService } from './backup/service.js';
+import { ClamdScanner } from './storage/malware-scanner.js';
 import { collectHealth } from './system/health.js';
 import { registerSystemRoutes } from './routes/system.js';
 import { registerAnalyticsExport, registerReportRoutes } from './routes/reports.js';
@@ -39,7 +40,7 @@ import { SettingsService } from './services/settings.js';
 /** SQL migrations (src/.. and dist/.. are both the server package folder). */
 export const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 
-export type ContextEnv = AppContext['env'] & Pick<Env, 'JWT_ACCESS_SECRET' | 'ACCESS_TOKEN_TTL_SECONDS' | 'NEXTICKET_ENCRYPTION_KEY'>;
+export type ContextEnv = AppContext['env'] & Pick<Env, 'JWT_ACCESS_SECRET' | 'ACCESS_TOKEN_TTL_SECONDS' | 'NEXTICKET_ENCRYPTION_KEY'> & Partial<Pick<Env, 'CLAMAV_HOST' | 'CLAMAV_PORT'>>;
 
 export function buildContext(
   env: ContextEnv,
@@ -52,11 +53,13 @@ export function buildContext(
   const secrets = new SecretBox(env.NEXTICKET_ENCRYPTION_KEY);
   const graph = overrides.graph ?? new GraphClient({ apiUrl: env.GRAPH_API_URL, loginUrl: env.GRAPH_LOGIN_URL });
   const storage = new AttachmentStore(env.STORAGE_DIR);
+  const scanner = env.CLAMAV_HOST ? new ClamdScanner(env.CLAMAV_HOST, env.CLAMAV_PORT ?? 3310) : null;
   const backups = new BackupService(pool, settings, storage, path.resolve(env.BACKUP_DIR), env.NEXTICKET_ENCRYPTION_KEY, logger, version);
   const health = () =>
     collectHealth({
       pool, version, migrationsDir: MIGRATIONS_DIR, storageDir: env.STORAGE_DIR, backupDir: env.BACKUP_DIR,
       backupSettings: () => backups.getSettings(),
+      scanner,
     });
   return {
     env,
@@ -69,6 +72,7 @@ export function buildContext(
     reports: new ReportService(pool, graph, secrets, storage, logger),
     backups,
     health,
+    scanner,
     secrets,
     graph,
     storage,

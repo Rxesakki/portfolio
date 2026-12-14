@@ -12,3 +12,10 @@ coverage/
 /backups/
 /apps/server/backups/
 *.tsbuildinfo
+
+# Deployment settings (copied from deploy/nexticket.env.example)
+/deploy/nexticket.env
+/deploy/data/
+
+# The Windows app icon and installer resources are sources, not build output.
+!/apps/desktop/build/

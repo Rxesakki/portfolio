@@ -5,6 +5,7 @@ import type { Env } from './config/env.js';
 import type { GraphClient } from './email/graph-client.js';
 import type { SecretBox } from './security/secret-box.js';
 import type { BackupService } from './backup/service.js';
+import type { ClamdScanner } from './storage/malware-scanner.js';
 import type { ReportService } from './reports/service.js';
 import type { HealthReport } from './system/health.js';
 import type { SlaService } from './sla/service.js';
@@ -43,6 +44,8 @@ export interface AppContext {
   sla: SlaService;
   /** Monthly reports (Modules 14-16). */
   reports: ReportService;
+  /** ClamAV scanner for attachments, or null when not configured. */
+  scanner: ClamdScanner | null;
   /** Backups, verification, retention and restore (Module 20). */
   backups: BackupService;
   /** System Health report (Module 21). */

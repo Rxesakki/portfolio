@@ -31,6 +31,7 @@ export const EXPECTED_WORKERS: { name: string; label: string; interval: number }
   { name: 'reports', label: 'Report scheduler', interval: 60 },
   { name: 'backups', label: 'Backups', interval: 60 },
   { name: 'maintenance', label: 'Maintenance', interval: 300 },
+  { name: 'malware-scan', label: 'Malware scanning', interval: 30 },
 ];
 
 export interface Heartbeat {
@@ -133,6 +134,7 @@ export interface HealthDeps {
   storageDir: string;
   backupDir: string;
   backupSettings: () => Promise<BackupSettings>;
+  scanner?: { ping(): Promise<boolean> } | null;
 }
 
 export async function collectHealth(deps: HealthDeps, now = new Date()): Promise<HealthReport> {
@@ -262,6 +264,25 @@ export async function collectHealth(deps: HealthDeps, now = new Date()): Promise
     checks.push({ key: 'backups', label: 'Database backups', ...b });
   } else {
     checks.push({ key: 'backups', label: 'Database backups', status: 'FAILED', summary: 'Unknown: the database is unavailable' });
+  }
+
+  // Malware scanning of attachments
+  if (!deps.scanner) {
+    checks.push({ key: 'malware', label: 'Malware scanning', status: 'WARNING', summary: 'Not configured: attachments are not scanned (set CLAMAV_HOST)' });
+  } else {
+    const up = await deps.scanner.ping().catch(() => false);
+    const [waiting] = dbOk
+      ? await q<RowDataPacket>(
+          "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM ticket_attachments WHERE deleted_at IS NULL AND scan_status IN ('PENDING','ERROR')",
+        )
+      : [undefined];
+    const n = Number(waiting?.n ?? 0);
+    const stale = n > 0 && waiting?.oldest && now.getTime() - new Date(waiting.oldest).getTime() > 3600_000;
+    checks.push({
+      key: 'malware', label: 'Malware scanning',
+      status: !up ? 'FAILED' : stale ? 'WARNING' : 'HEALTHY',
+      summary: !up ? 'The ClamAV scanner is not answering' : stale ? `${n} file${n > 1 ? 's' : ''} waiting to be scanned for over an hour` : n ? `Scanning ${n} new file${n > 1 ? 's' : ''}` : 'Scanner answering; all files scanned',
+    });
   }
 
   return { status: worst(checks.map((c) => c.status)), checkedAt: now, checks };

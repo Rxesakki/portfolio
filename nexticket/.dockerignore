@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/coverage
+**/release
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+storage
+backups
+apps/server/storage
+apps/server/backups
+deploy/nexticket.env
+deploy/data
+apps/desktop

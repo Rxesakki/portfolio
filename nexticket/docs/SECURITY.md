@@ -52,9 +52,16 @@ No critical issues were found, and no broken per-ticket access control. Each fin
 
 ### Accepted or deferred
 
-- **Clickjacking (`frame-ancestors`):** a meta-tag CSP can't set `frame-ancestors`, so Nginx will send `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` (Phase 12). The risk is low because each tab must sign in on its own.
-- **Refresh token in `sessionStorage`:** script can read it, so an XSS would expose it. The current mitigation is the strict CSP and the absence of HTML sinks. An HttpOnly cookie for the web client would also let tabs share a session; this is under consideration for Phase 12.
+- ~~Clickjacking~~ done in Phase 12: Nginx sends `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- **Refresh token in `sessionStorage` (web client):** script can read it, so an XSS would expose it. The mitigation is the strict CSP and the absence of HTML sinks. An HttpOnly cookie would also let tabs share a session; not done. The Windows app keeps it encrypted with DPAPI instead.
 - **Duplicated browser tab:** it copies the refresh token, and both tabs then rotate it. Reuse detection then signs both out. That is safe, but an inconvenience.
 - **`style-src 'unsafe-inline'`:** needed by the chart library. It can only be exploited together with an HTML injection, and none exists.
-- **Trusted proxy and bind address:** the API must only be reachable through Nginx (`TRUST_PROXY_HOPS=1`), or client IPs can be spoofed. This is enforced by the Phase 12 Docker network (API not published).
+- ~~Trusted proxy~~ done in Phase 12:
+  - the API isn't published; only Nginx reaches it;
+  - Nginx overwrites `X-Forwarded-For`, and a forged header was shown to be ignored;
+  - behind Cloudflare, add `real_ip_header` (see `docs/DEPLOYMENT.md`).
+- Phase 12 also added:
+  - attachment malware scanning (ClamAV);
+  - required TLS to MySQL;
+  - secrets as Docker secrets from the fleet store.
 - **Engineers see all tickets by default** (`tickets.view_all`). This is a policy choice; remove that permission for assigned-only visibility.

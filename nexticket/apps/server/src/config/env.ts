@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 /**
@@ -60,6 +61,9 @@ const EnvSchema = z.object({
   APP_PUBLIC_URL: z.url().optional().transform((u) => u?.replace(/\/+$/, '')),
 
   STORAGE_DIR: z.string().default('./storage'),
+  /** ClamAV daemon (clamd) for attachment scanning. Unset: files stay PENDING (not scanned). */
+  CLAMAV_HOST: z.string().min(1).optional(),
+  CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
   BACKUP_DIR: z.string().default('./backups'),
   /** Disable background workers (e.g. for a pure API replica or in tests). */
   WORKERS_ENABLED: bool.default(true),
@@ -92,8 +96,38 @@ export class ConfigError extends Error {
   }
 }
 
+/** Secrets that may be given as a file path instead (Docker secrets: NAME_FILE=/run/secrets/name). */
+export const FILE_SECRETS = ['DB_PASSWORD', 'NEXTICKET_ENCRYPTION_KEY', 'JWT_ACCESS_SECRET', 'NEXTICKET_SETUP_TOKEN'] as const;
+
+/**
+ * Fills NAME from the file named by NAME_FILE (trailing newline removed), so secrets can come
+ * from mounted files rather than environment variables. Setting both is an error.
+ */
+export function resolveFileSecrets(
+  source: Record<string, string | undefined>,
+  read: (path: string) => string = (p) => readFileSync(p, 'utf8'),
+): Record<string, string | undefined> {
+  const out = { ...source };
+  const problems: string[] = [];
+  for (const name of FILE_SECRETS) {
+    const file = source[`${name}_FILE`];
+    if (!file) continue;
+    if (source[name]) {
+      problems.push(`${name}: set either ${name} or ${name}_FILE, not both`);
+      continue;
+    }
+    try {
+      out[name] = read(file).replace(/\r?\n$/, '');
+    } catch {
+      problems.push(`${name}_FILE: cannot read the file it names`);
+    }
+  }
+  if (problems.length) throw new ConfigError(problems);
+  return out;
+}
+
 export function parseEnv(source: Record<string, string | undefined>): Env {
-  const result = EnvSchema.safeParse(source);
+  const result = EnvSchema.safeParse(resolveFileSecrets(source));
   if (!result.success) {
     // Report which keys are wrong without echoing their values (they may be secrets).
     throw new ConfigError(
