@@ -47,6 +47,18 @@ npm run dist           # release\NexTicket-Setup.exe
 
 **Code signing:** the installer is not signed yet, so Windows SmartScreen will warn ("Windows protected your PC") until it is. To sign it, provide a code-signing certificate and set `CSC_LINK` and `CSC_KEY_PASSWORD` (or use Azure Trusted Signing) before `npm run dist`.
 
+## Checking an installation
+
+```powershell
+.\scripts\verify-install.ps1 -Server https://desk.example.com
+```
+
+Installs silently for the current user, then checks:
+- the program files;
+- the desktop and Start Menu shortcuts;
+- the entry in Windows' installed apps;
+- that the installed app reaches the server.
+
 ## Smoke test
 
 ```powershell

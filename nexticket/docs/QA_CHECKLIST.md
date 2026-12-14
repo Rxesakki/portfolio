@@ -73,7 +73,7 @@ Each item from the spec's testing module, with the automated tests that cover it
 |---|---|---|
 | EXE build | ✅ | `NexTicket-Setup.exe` built by electron-builder (NSIS wizard, shortcuts, per user) |
 | Startup | ✅ | packaged `NexTicket.exe --smoke-test=…`: starts, loads the server, signs in, keeps the sign-in encrypted (DPAPI) and still signed in after a reload; an unreachable server fails the test |
-| Installation | 🟠 | not run on this PC (it changes Start menu, shortcuts and the uninstall list); to be checked by the owner on a test PC |
+| Installation | ✅ | `apps/desktop/scripts/verify-install.ps1` on the dev PC (Windows 11): silent per-user install, program files, desktop and Start Menu shortcuts pointing at the program, listed in installed apps, the installed app reaching a server |
 | Outlook reconnection | ✅ | server side: `email.test.ts` › resilience (token renewal, back-off, recovery). The desktop app does not use Outlook (Microsoft 365 is read by the server through Graph; see `docs/DESKTOP.md`) |
 | API reconnection | ✅ | offline screen with automatic retry (desktop); `apps/web/src/lib/api.test.ts` (session kept through dropped connections and busy servers) |
 
