@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import type { Logger } from 'pino';
 import { JobLock, PROCESS_OWNER_ID } from '../db/job-lock.js';
+import { recordHeartbeat } from '../system/heartbeat.js';
 
 /**
  * Runs a job every `intervalMs`, at most once at a time across all server processes (lease lock
- * in job_locks). A run that throws is logged and retried at the next interval.
+ * in job_locks). A run that throws is logged and retried at the next interval. Every run is
+ * recorded in worker_heartbeats for System Health.
  */
 export class IntervalWorker {
   private timer: NodeJS.Timeout | null = null;
@@ -14,7 +16,7 @@ export class IntervalWorker {
   private readonly owner = `${PROCESS_OWNER_ID}:${randomBytes(3).toString('hex')}`;
 
   constructor(
-    pool: Pool,
+    private readonly pool: Pool,
     private readonly logger: Logger,
     readonly name: string,
     private readonly intervalMs: number,
@@ -45,9 +47,15 @@ export class IntervalWorker {
       try {
         if (!(await this.lock.acquire(`worker:${this.name}`, this.leaseSeconds, this.owner))) return;
         ran = true;
+        const startedAt = new Date();
+        let error: unknown;
         try {
           await this.job();
+        } catch (err) {
+          error = err;
+          throw err;
         } finally {
+          await recordHeartbeat(this.pool, this.name, Math.round(this.intervalMs / 1000), { owner: this.owner, startedAt, error });
           await this.lock.release(`worker:${this.name}`, this.owner);
         }
       } catch (err) {

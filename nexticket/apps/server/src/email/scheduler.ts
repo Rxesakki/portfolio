@@ -1,4 +1,6 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { PROCESS_OWNER_ID } from '../db/job-lock.js';
+import { recordHeartbeat } from '../system/heartbeat.js';
 import type { Logger } from 'pino';
 import { HttpError } from '../lib/errors.js';
 import type { EmailSyncService, SyncTrigger } from './sync.js';
@@ -47,6 +49,8 @@ export class SyncScheduler {
     if (this.ticking) return [];
     this.ticking = true;
     const launched: number[] = [];
+    const startedAt = new Date();
+    let error: unknown;
     try {
       const [rows] = await this.pool.query<RowDataPacket[]>(
         `SELECT id, consecutive_failures FROM mailboxes
@@ -77,8 +81,10 @@ export class SyncScheduler {
         }
       }
     } catch (err) {
+      error = err;
       this.logger.error({ err }, 'Email sync scheduler tick failed');
     } finally {
+      await recordHeartbeat(this.pool, 'email-sync', Math.round(this.tickMs / 1000), { owner: PROCESS_OWNER_ID, startedAt, error });
       this.ticking = false;
     }
     return launched;

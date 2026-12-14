@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Pool } from 'mysql2/promise';
@@ -11,6 +12,12 @@ export const TEST_JWT_SECRET = randomBytes(32).toString('base64');
 export const TEST_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 /** Per-process scratch directory for attachment files; never the real storage. */
 export const TEST_STORAGE_DIR = path.join(os.tmpdir(), `nexticket-test-storage-${process.pid}`);
+export const TEST_BACKUP_DIR = path.join(os.tmpdir(), `nexticket-test-backups-${process.pid}`);
+
+// Per-process folders for stored files and backups; removed when the test process ends.
+process.once('exit', () => {
+  for (const dir of [TEST_STORAGE_DIR, TEST_BACKUP_DIR]) rmSync(dir, { recursive: true, force: true });
+});
 
 export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
   return {
@@ -27,6 +34,7 @@ export function testEnv(overrides: Partial<ContextEnv> = {}): ContextEnv {
     GRAPH_API_URL: 'http://127.0.0.1:9/v1.0',
     GRAPH_LOGIN_URL: 'http://127.0.0.1:9',
     STORAGE_DIR: TEST_STORAGE_DIR,
+    BACKUP_DIR: TEST_BACKUP_DIR,
     ...overrides,
   };
 }

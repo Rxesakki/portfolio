@@ -16,7 +16,9 @@
     "test:watch": "vitest",
     "db:migrate": "tsx src/cli/migrate.ts up",
     "db:status": "tsx src/cli/migrate.ts status",
-    "db:migrate:prod": "node dist/cli/migrate.js up"
+    "db:migrate:prod": "node dist/cli/migrate.js up",
+    "backup": "tsx src/cli/backup.ts",
+    "backup:prod": "node dist/cli/backup.js"
   },
   "dependencies": {
     "@nexticket/shared": "1.0.0",

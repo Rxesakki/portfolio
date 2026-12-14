@@ -101,7 +101,7 @@ async function ensureMigrationsTable(conn: Connection): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`);
 }
 
-async function readApplied(conn: Connection): Promise<AppliedMigration[]> {
+async function readApplied(conn: Pick<Connection, 'query'>): Promise<AppliedMigration[]> {
   const [rows] = await conn.query<(RowDataPacket & AppliedMigration)[]>(
     'SELECT version, name, checksum, applied_at, execution_ms FROM schema_migrations ORDER BY version',
   );
@@ -129,6 +129,11 @@ export async function migrationStatus(cfg: DbConfig, dir: string): Promise<Migra
   } finally {
     await conn.end();
   }
+}
+
+/** Status read through the application pool (System Health); doesn't create the table. */
+export async function migrationStatusVia(pool: Pick<Connection, 'query'>, dir: string): Promise<MigrationStatus> {
+  return diff(await loadMigrationFiles(dir), await readApplied(pool));
 }
 
 export interface MigrateResult {

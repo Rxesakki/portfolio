@@ -4,7 +4,9 @@ import type { TokenService } from './auth/tokens.js';
 import type { Env } from './config/env.js';
 import type { GraphClient } from './email/graph-client.js';
 import type { SecretBox } from './security/secret-box.js';
+import type { BackupService } from './backup/service.js';
 import type { ReportService } from './reports/service.js';
+import type { HealthReport } from './system/health.js';
 import type { SlaService } from './sla/service.js';
 import type { AttachmentStore } from './storage/attachment-store.js';
 import type { SettingsService } from './services/settings.js';
@@ -22,6 +24,7 @@ export interface AppContext {
     | 'GRAPH_API_URL'
     | 'GRAPH_LOGIN_URL'
     | 'STORAGE_DIR'
+    | 'BACKUP_DIR'
   >;
   pool: Pool;
   logger: Logger;
@@ -37,5 +40,9 @@ export interface AppContext {
   sla: SlaService;
   /** Monthly reports (Modules 14-16). */
   reports: ReportService;
+  /** Backups, verification, retention and restore (Module 20). */
+  backups: BackupService;
+  /** System Health report (Module 21). */
+  health: () => Promise<HealthReport>;
   version: string;
 }

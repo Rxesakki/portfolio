@@ -9,7 +9,7 @@ import { formatBusinessMinutes, formatDateTime, formatMinutes, formatDay } from 
 describe('navigation follows permissions', () => {
   const labels = (role: keyof typeof DEFAULT_ROLE_PERMISSIONS) => visibleNav(DEFAULT_ROLE_PERMISSIONS[role]).map((n) => n.label);
   it('shows each role only what it may use', () => {
-    expect(labels('SUPER_ADMIN')).toEqual(['Dashboard', 'Tickets', 'Analytics', 'Reports', 'Notifications', 'Settings']);
+    expect(labels('SUPER_ADMIN')).toEqual(['Dashboard', 'Tickets', 'Analytics', 'Reports', 'Notifications', 'Settings', 'System']);
     expect(labels('IT_ENGINEER')).toEqual(['Dashboard', 'Tickets', 'Analytics', 'Notifications']);
     expect(labels('NORMAL_USER')).toEqual(['Dashboard', 'Tickets', 'Notifications']);
     expect(visibleNav([]).map((n) => n.label)).toEqual(['Dashboard']);

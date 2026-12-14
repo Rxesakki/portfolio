@@ -14,6 +14,8 @@ export const NOTIFICATION_TYPES = [
   'TICKET_REOPENED',
   'REPORT_GENERATED',
   'REPORT_FAILED',
+  'BACKUP_FAILED',
+  'SYSTEM_ALERT',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 

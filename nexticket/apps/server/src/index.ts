@@ -7,6 +7,10 @@ import { SyncScheduler } from './email/scheduler.js';
 import { HistoryNotifier } from './notifications/from-history.js';
 import { IntervalWorker } from './workers/runner.js';
 import { createLogger } from './lib/logger.js';
+import { LogStore } from './system/log-store.js';
+import { releaseHeartbeats } from './system/heartbeat.js';
+import { PROCESS_OWNER_ID } from './db/job-lock.js';
+import { Maintenance } from './system/maintenance.js';
 
 const VERSION = process.env.npm_package_version ?? '1.0.0';
 
@@ -22,8 +26,11 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development');
+  // Warnings, errors and notable events are also kept in MySQL for the System Health page.
+  const logStore = new LogStore();
+  const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV === 'development', logStore);
   const pool = createPool(env);
+  logStore.attach(pool);
   const appCtx = buildContext(env, pool, logger, VERSION);
   const { app, emailSync } = createApp(appCtx);
   const server = createServer(app);
@@ -36,6 +43,9 @@ async function main(): Promise<void> {
         new IntervalWorker(pool, logger, 'notifications', 10_000, () => new HistoryNotifier(pool, logger).run()),
         // Monthly reports: long lease, since building a large month can take a while.
         new IntervalWorker(pool, logger, 'reports', 60_000, () => ctx.reports.tick(), 900),
+        // Daily backup and retention; a large backup can take a while.
+        new IntervalWorker(pool, logger, 'backups', 60_000, () => ctx.backups.tick(), 3600),
+        new IntervalWorker(pool, logger, 'maintenance', 300_000, () => new Maintenance(pool, ctx.settings, ctx.health).run()),
       ]
     : [];
 
@@ -58,7 +68,9 @@ async function main(): Promise<void> {
     server.close(async () => {
       await scheduler?.stop().catch((err) => logger.error({ err }, 'Error stopping workers'));
       await Promise.all(workers.map((w) => w.stop()));
+      if (workers.length || scheduler) await releaseHeartbeats(pool, PROCESS_OWNER_ID);
       await emailSync.drain();
+      await logStore.flush();
       await pool.end().catch(() => {});
       logger.info('Shutdown complete');
       process.exit(0);
