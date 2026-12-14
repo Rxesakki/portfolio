@@ -119,7 +119,7 @@ export function createApp(ctx: AppContext): BuiltApp {
 
   app.use('/api/health', healthRouter(pool, version));
 
-  const sessions = new SessionService(pool, env.REFRESH_TOKEN_TTL_DAYS);
+  const sessions = new SessionService(pool, env.REFRESH_TOKEN_TTL_DAYS, env.SESSION_MAX_AGE_DAYS);
   const processor = new EmailProcessor(pool, ctx.graph, ctx.storage, ctx.settings, logger);
   const emailSync = new EmailSyncService(pool, ctx.graph, ctx.secrets, logger, processor);
   const mount = (path: string, register: (r: SecureRouter) => void): SecureRouter => {

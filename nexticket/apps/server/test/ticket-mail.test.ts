@@ -242,6 +242,11 @@ describe('reply all, forward and recipients', () => {
     fake.sent.length = 0;
     await as(eng1).post(`${replies()}/${res.body.id}/send`, { confirm: true });
     expect(fake.sent[0]).toMatchObject({ action: 'forward', body: { message: { toRecipients: [{ emailAddress: { address: 'support@vendor.example' } }] } } });
+    // Forwards go to third parties (often with internal notes): staff see them, the requester doesn't.
+    const fwId = res.body.id;
+    expect((await as(eng2).get(`/api/tickets/${ticketId}/messages`)).body.items.map((m: { id: number }) => m.id)).toContain(fwId);
+    expect((await as(alice).get(`/api/tickets/${ticketId}/messages`)).body.items.map((m: { id: number }) => m.id)).not.toContain(fwId);
+    expect((await as(alice).get(`/api/tickets/${ticketId}/messages/${fwId}/original`)).status).toBe(404);
   });
 
   it('validates recipients', async () => {

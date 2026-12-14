@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Eye, Lock, Paperclip, Upload } from 'lucide-react';
+import { Download, Eye, Lock, Paperclip, ShieldAlert, Upload } from 'lucide-react';
 import type { TicketStatus } from '@nexticket/shared';
 import { api, ApiError, saveBlob } from '../lib/api';
 import { formatBytes, formatDateTime, timeAgo } from '../lib/format';
@@ -207,6 +207,13 @@ export function Conversation({ ticket, refKey, staff }: { ticket: TicketDetail; 
             <article key={m.id} className={cx('rounded-lg border bg-surface p-4', m.direction === 'OUTBOUND' ? 'border-accent/30' : 'border-line', draft && 'border-dashed')}>
               <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2">
                 <span className="text-sm font-medium text-ink">{m.direction === 'OUTBOUND' ? (m.author?.fullName ?? m.from.name) : (m.from.name ?? m.from.email)}</span>
+                {m.senderVerified === false && (
+                  // A display name proves nothing here: show the address and say it wasn't verified.
+                  <span className="inline-flex items-center gap-1 font-medium text-danger" title="Email security checks couldn't confirm this message really came from this address">
+                    <ShieldAlert className="size-3.5" aria-hidden />
+                    Sender not verified{m.from.name && m.from.email ? ` (${m.from.email})` : ''}
+                  </span>
+                )}
                 <span>{TYPE_LABEL[m.type]}</span>
                 {m.to.length > 0 && <span className="truncate">to {m.to.join(', ')}{m.cc.length ? `, cc ${m.cc.join(', ')}` : ''}</span>}
                 <span className="ml-auto" title={formatDateTime(m.at)}>{timeAgo(m.at)}</span>

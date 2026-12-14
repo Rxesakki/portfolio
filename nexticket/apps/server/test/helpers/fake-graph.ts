@@ -316,7 +316,8 @@ export class FakeGraph {
       categories: [],
       hasAttachments: false,
       isRead: false,
-      headers: [{ name: 'Message-ID', value: `<${id}@mail.example.invalid>` }],
+      // Real Exchange marks mail from inside the organisation; tests of outside mail override headers.
+      headers: [{ name: 'Message-ID', value: `<${id}@mail.example.invalid>` }, { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Internal' }],
       cc: [],
       body: { contentType: 'html', content: `<html><body><p>${m.subject}</p></body></html>` },
       uniqueBody: null,
@@ -324,6 +325,11 @@ export class FakeGraph {
       ...m,
       changeSeq: ++this.seq,
     };
+    // Headers a test passes replace the defaults; keep the "internal mail" mark unless the test
+    // states its own authentication result.
+    if (m.headers && !m.headers.some((h) => /^(x-ms-exchange-organization-authas|authentication-results)$/i.test(h.name))) {
+      msg.headers = [...m.headers, { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Internal' }];
+    }
     box.messages.push(msg);
     return msg;
   }

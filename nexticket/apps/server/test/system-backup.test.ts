@@ -8,7 +8,7 @@ import { pino } from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildContext, createApp } from '../src/app.js';
-import { createBackupWriter, type BackupLine } from '../src/backup/format.js';
+import { createBackupWriter, readBackup, type BackupLine } from '../src/backup/format.js';
 import { BackupService } from '../src/backup/service.js';
 import type { AppContext } from '../src/context.js';
 import { createPool } from '../src/db/pool.js';
@@ -240,7 +240,8 @@ describe('heartbeats and System Health', () => {
     expect(keys).toEqual(['api', 'database', 'outlook', 'email_sync', 'workers', 'reports', 'disk', 'backups']);
     const by = Object.fromEntries(res.body.checks.map((c: { key: string; status: string }) => [c.key, c]));
     expect(by.api.status).toBe('HEALTHY');
-    expect(by.database).toMatchObject({ status: 'HEALTHY', details: { schemaVersion: 12 } });
+    const latest = Number((await rows('SELECT MAX(version) AS v FROM schema_migrations'))[0]!.v);
+    expect(by.database).toMatchObject({ status: 'HEALTHY', details: { schemaVersion: latest } });
     expect(by.workers.status).toBe('FAILED');
     expect(by.outlook).toMatchObject({ status: 'WARNING', items: [{ label: 'helpdesk@example.invalid', detail: 'Not checked yet' }] });
     expect(by.reports).toMatchObject({ status: 'WARNING', summary: 'The monthly report email is off' });
@@ -375,15 +376,47 @@ describe('backups', () => {
     expect((await ctx.backups.verify(good)).valid).toBe(true);
   });
 
+  it('text in any script survives the archive byte for byte, and verification checks content', async () => {
+    const key = Buffer.from(testEnv().NEXTICKET_ENCRYPTION_KEY, 'base64');
+    // Long enough that the decompressor hands it over in several chunks, so 3- and 4-byte
+    // characters are certain to be split across chunk boundaries.
+    const text = 'தமிழ் हिन्दी 😀 – “quotes” '.repeat(4000);
+    const file = path.join(ROOT, 'unicode.ntbk');
+    const w = createBackupWriter(file, key);
+    await w.write({ type: 'header', format: 'nexticket-backup', version: 1, createdAt: new Date().toISOString(), appVersion: 'test', schemaVersion: 12, includesAttachments: false });
+    await w.write({ type: 'table', name: 't', create: 'CREATE TABLE t (a TEXT)', columns: ['a'], rowsIncluded: true });
+    await w.write({ type: 'rows', table: 't', rows: [[text], [text.slice(1)]] });
+    await w.finish();
+    const got: string[] = [];
+    await readBackup(file, key, (line) => {
+      if (line.type === 'rows') for (const r of line.rows) got.push(r[0] as string);
+    });
+    expect(got).toEqual([text, text.slice(1)]);
+
+    // Same row count, different content: verification now catches it.
+    const forged = path.join(ROOT, 'forged.ntbk');
+    const f = createBackupWriter(forged, key);
+    await f.write({ type: 'header', format: 'nexticket-backup', version: 1, createdAt: new Date().toISOString(), appVersion: 'test', schemaVersion: 12, includesAttachments: false });
+    await f.write({ type: 'table', name: 't', create: 'CREATE TABLE t (a TEXT)', columns: ['a'], rowsIncluded: true });
+    await f.write({ type: 'rows', table: 't', rows: [['a'], ['b']] });
+    await f.write({ type: 'end', tables: { t: 2 }, files: 0, fileBytes: 0, hashes: { t: '0'.repeat(64) } });
+    await f.finish();
+    expect((await ctx.backups.verify(forged)).problems).toEqual(['Table t: contents differ from when the backup was written']);
+  });
+
   it('restore needs the database name typed exactly and changes nothing otherwise', async () => {
     await expect(ctx.backups.restore(firstId, { confirmDatabase: 'nexticket' })).rejects.toThrow(/type the database name/);
     expect(await snapshot()).toEqual(before);
   });
 
   it('restore refuses a backup from another database version', async () => {
+    const latest = Number((await rows('SELECT MAX(version) AS v FROM schema_migrations'))[0]!.v);
     await pool.query("INSERT INTO schema_migrations (version, name, checksum, execution_ms) VALUES (999, 'future', 'x', 0)");
-    await expect(ctx.backups.restore(firstId, { confirmDatabase: db.DB_NAME })).rejects.toThrow(/database version 12 .* has 999/);
-    await pool.query('DELETE FROM schema_migrations WHERE version = 999');
+    try {
+      await expect(ctx.backups.restore(firstId, { confirmDatabase: db.DB_NAME })).rejects.toThrow(new RegExp(`database version ${latest} .* has 999`));
+    } finally {
+      await pool.query('DELETE FROM schema_migrations WHERE version = 999');
+    }
   });
 
   it('restore brings back every record and file exactly, after a safety backup', async () => {

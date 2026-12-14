@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { senderVerified } from '../src/email/sender-auth.js';
+import { createLogger } from '../src/lib/logger.js';
 import {
   ALL_PERMISSION_CODES,
   canTransition,
@@ -522,5 +524,32 @@ describe('analytics date ranges (IST)', () => {
   });
   it('lists the last months ending at a date', () => {
     expect(monthsEnding('2026-02-15', 3)).toEqual(['2025-12', '2026-01', '2026-02']);
+  });
+});
+
+describe('inbound sender authentication', () => {
+  const h = (pairs: Record<string, string>) => new Map(Object.entries(pairs).map(([k, v]) => [k.toLowerCase(), v]));
+  it('trusts Exchange-internal mail and DMARC/composite passes for the From domain only', () => {
+    expect(senderVerified(h({ 'X-MS-Exchange-Organization-AuthAs': 'Internal' }), 'a@corp.example')).toBe(true);
+    expect(senderVerified(h({ 'X-MS-Exchange-Organization-AuthAs': 'Anonymous' }), 'a@corp.example')).toBe(false);
+    expect(senderVerified(h({ 'Authentication-Results': 'spf=pass; dmarc=pass action=none header.from=vendor.example' }), 'x@vendor.example')).toBe(true);
+    expect(senderVerified(h({ 'Authentication-Results': 'dmarc=pass action=none header.from=vendor.example' }), 'x@mail.vendor.example')).toBe(true);
+    expect(senderVerified(h({ 'Authentication-Results': 'dmarc=pass action=none header.from=attacker.example' }), 'ceo@corp.example')).toBe(false);
+    expect(senderVerified(h({ 'Authentication-Results': 'dmarc=pass action=none header.from=evilvendor.example' }), 'x@vendor.example')).toBe(false);
+    expect(senderVerified(h({ 'Authentication-Results': 'spf=none; dmarc=none; compauth=pass reason=105' }), 'x@small.example')).toBe(true);
+    expect(senderVerified(h({ 'Authentication-Results': 'spf=fail; dmarc=fail; compauth=fail reason=000' }), 'x@small.example')).toBe(false);
+    expect(senderVerified(new Map(), 'x@small.example')).toBe(false);
+  });
+});
+
+describe('logs keep failed SQL out', () => {
+  it('redacts the statement and values of database errors', () => {
+    const lines: string[] = [];
+    const log = createLogger('fatal', false, { write: (l: string) => void lines.push(l) });
+    const err = Object.assign(new Error("Duplicate entry 'x' for key 'uq'"), { code: 'ER_DUP_ENTRY', sql: "INSERT INTO tickets SET requester_email = 'private@corp.example', body = 'my password is hunter2'", sqlMessage: "Duplicate entry 'private@corp.example'" });
+    log.error({ err }, 'Could not record the email');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(/hunter2|private@corp\.example/);
+    expect(lines[0]).toMatch(/ER_DUP_ENTRY/);
   });
 });

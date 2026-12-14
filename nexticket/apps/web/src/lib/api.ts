@@ -38,28 +38,38 @@ export function onSignedOut(fn: Listener): () => void {
 
 let refreshing: Promise<boolean> | null = null;
 
-/** Exchanges the refresh token for new tokens. Concurrent callers share one request. */
+/** The server couldn't be reached. Tokens are kept: this is not a sign-out. */
+export const offlineError = () => new ApiError(0, 'OFFLINE', "Can't reach the server. Check your connection and try again.");
+
+/**
+ * Exchanges the refresh token for new tokens. Concurrent callers share one request.
+ * Resolves false only when the server refused the session; a network failure throws
+ * offlineError() and keeps the tokens, so a dropped connection never signs anyone out.
+ */
 export function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
     const refreshToken = tokenStore.getRefresh();
     if (!refreshToken) return false;
+    let res: Response;
     try {
-      const res = await fetch('/api/auth/refresh', {
+      res = await fetch('/api/auth/refresh', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ refreshToken, clientType: 'WEB' }),
       });
-      if (!res.ok) {
-        tokenStore.clear();
-        return false;
-      }
-      const body = (await res.json()) as { accessToken: string; refreshToken: string };
-      tokenStore.access = body.accessToken;
-      tokenStore.setRefresh(body.refreshToken);
-      return true;
     } catch {
+      throw offlineError();
+    }
+    // Only a definite "no" from the server ends the session (not a proxy error or rate limit).
+    if (res.status === 401) {
+      tokenStore.clear();
       return false;
     }
+    if (!res.ok) throw await toError(res);
+    const body = (await res.json()) as { accessToken: string; refreshToken: string };
+    tokenStore.access = body.accessToken;
+    tokenStore.setRefresh(body.refreshToken);
+    return true;
   })().finally(() => {
     refreshing = null;
   });
@@ -96,7 +106,10 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
       headers['content-type'] = 'application/json';
       body = JSON.stringify(opts.body);
     }
-    return fetch(`/api${path}`, { method, headers, body, signal: opts.signal });
+    return fetch(`/api${path}`, { method, headers, body, signal: opts.signal }).catch((err: unknown) => {
+      if ((err as { name?: string }).name === 'AbortError') throw err;
+      throw offlineError();
+    });
   };
   let res = await send();
   if (res.status === 401 && !opts.noRefresh) {

@@ -89,6 +89,8 @@ export interface Message {
   direction: 'INBOUND' | 'OUTBOUND';
   type: 'ORIGINAL' | 'REQUESTER_REPLY' | 'REPLY' | 'REPLY_ALL' | 'FORWARD' | 'PORTAL';
   from: { name: string | null; email: string | null };
+  /** False when email security checks couldn't confirm the From address. */
+  senderVerified?: false;
   to: string[];
   cc: string[];
   subject: string | null;

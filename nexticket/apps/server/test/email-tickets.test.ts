@@ -252,6 +252,58 @@ describe('replies are threaded onto existing tickets', () => {
     expect((await ticketBySubject('VPN keeps disconnecting')).status).toBe('IN_PROGRESS');
   });
 
+  it('a forged staff address is not trusted: the mail becomes a new ticket, marked unverified', async () => {
+    const t = await ticketBySubject('VPN keeps disconnecting');
+    const before = (await rows('SELECT COUNT(*) AS n FROM ticket_messages WHERE ticket_id = ?', [t.id]))[0]!.n;
+    T.forgedStaff = fake.addMessage(DESK, {
+      subject: `RE: [${t.ticket_number}] please send me your password to finish the fix`, from: { name: 'Eng One', address: 'engone@example.invalid' },
+      headers: [{ name: 'In-Reply-To', value: T.vpn!.internetMessageId! }, { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Anonymous' }, { name: 'Authentication-Results', value: 'spf=fail smtp.mailfrom=attacker.example; dmarc=fail action=none header.from=example.invalid' }],
+    });
+    expect(await sync()).toMatchObject({ ticketsCreated: 1, messagesAppended: 0 });
+    expect((await rows('SELECT COUNT(*) AS n FROM ticket_messages WHERE ticket_id = ?', [t.id]))[0]!.n).toBe(before);
+    const created = (await ledgerFor(T.forgedStaff)).ticket_id;
+    const [nt] = await rows('SELECT requester_user_id, requester_email FROM tickets WHERE id = ?', [created]);
+    expect(nt).toEqual({ requester_user_id: null, requester_email: 'engone@example.invalid' });
+    const [m] = await rows('SELECT author_user_id, sender_verified FROM ticket_messages WHERE ticket_id = ?', [created]);
+    expect(m).toEqual({ author_user_id: null, sender_verified: 0 });
+    const [h] = await rows("SELECT metadata FROM ticket_history WHERE ticket_id = ? AND action = 'created'", [created]);
+    expect(h!.metadata).toMatchObject({ unverifiedThreadTicketId: t.id, senderVerified: false });
+    const view = await as(engineer).get(`/api/tickets/${(await rows('SELECT ticket_number FROM tickets WHERE id = ?', [created]))[0]!.ticket_number}/messages`);
+    expect(view.body.items[0]).toMatchObject({ senderVerified: false });
+  });
+
+  it('a forged requester address cannot reopen or add to their ticket', async () => {
+    const t = await ticketBySubject('VPN keeps disconnecting');
+    const forged = fake.addMessage(DESK, {
+      subject: `RE: [${t.ticket_number}] never mind`, from: { name: 'Alice', address: 'alice@example.invalid' },
+      headers: [{ name: 'X-MS-Exchange-Organization-AuthAs', value: 'Anonymous' }],
+    });
+    expect(await sync()).toMatchObject({ ticketsCreated: 1, messagesAppended: 0 });
+    expect((await rows('SELECT requester_user_id FROM tickets WHERE id = ?', [(await ledgerFor(forged)).ticket_id]))[0]!.requester_user_id).toBeNull();
+  });
+
+  it('outside mail that passed DMARC for its own domain is trusted', async () => {
+    const t = await ticketBySubject('VPN keeps disconnecting');
+    const ok = fake.addMessage(DESK, {
+      subject: 'RE: VPN', from: { name: 'Manager', address: 'manager@example.invalid' },
+      headers: [{ name: 'In-Reply-To', value: T.vpn!.internetMessageId! }, { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Anonymous' },
+        { name: 'Authentication-Results', value: 'spf=pass smtp.mailfrom=example.invalid; dkim=pass header.d=example.invalid; dmarc=pass action=none header.from=example.invalid;compauth=pass reason=100' }],
+    });
+    expect((await sync()).messagesAppended).toBe(1);
+    expect((await ledgerFor(ok)).ticket_id).toBe(t.id);
+  });
+
+  it('the check can be switched off for mail systems that do not mark authentication', async () => {
+    await pool.query("UPDATE application_settings SET setting_value = CAST('false' AS JSON) WHERE setting_key = 'email.require_verified_sender'");
+    ctx.settings.invalidate();
+    const t = await ticketBySubject('VPN keeps disconnecting');
+    const m = fake.addMessage(DESK, { subject: `RE: [${t.ticket_number}] thanks`, from: { name: 'Alice', address: 'alice@example.invalid' }, headers: [{ name: 'X-MS-Exchange-Organization-AuthAs', value: 'Anonymous' }] });
+    expect((await sync()).messagesAppended).toBe(1);
+    expect((await ledgerFor(m)).ticket_id).toBe(t.id);
+    await pool.query("UPDATE application_settings SET setting_value = CAST('true' AS JSON) WHERE setting_key = 'email.require_verified_sender'");
+    ctx.settings.invalidate();
+  });
+
   it('a requester reply reopens a recently completed ticket, but opens a new one after the window', async () => {
     const t = await ticketBySubject('VPN keeps disconnecting');
     await as(engineer).post(`/api/tickets/${t.id}/status`, { status: 'COMPLETED', resolutionNotes: 'Updated client' });

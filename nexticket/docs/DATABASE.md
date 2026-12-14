@@ -18,6 +18,7 @@ MySQL 8.0.16+ (8.4 LTS recommended). InnoDB, `utf8mb4_0900_ai_ci`, UTC storage.
 | `010_outbound_replies.sql` | ticket_messages: `reply_to_message_id`, sending `mailbox_id`, `outbound_attachment_ids`, `updated_at` for drafts |
 | `011_sla_engine_and_workers.sql` | ticket_sla: per-ticket targets, `is_paused`, `computed_at`; `worker_cursors`; setting `sla.pause_while_waiting` |
 | `012_monitoring_and_backups.sql` | `worker_heartbeats`, `system_logs`; backup_history: `PRE_RESTORE` type, unique daily `run_key`, `file_name`, `schema_version`, `contents`; backup settings (daily time, attachments, keep minimum) replace the unused cron setting; log retention |
+| `013_security_hardening.sql` | user_sessions: `family_started_at` (absolute session lifetime); ticket_messages: `sender_verified`; setting `email.require_verified_sender` |
 
 The seeds contain no users, departments or tickets. The first Super Admin is created through the one-time setup flow (Phase 2).
 

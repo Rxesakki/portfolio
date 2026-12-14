@@ -1,0 +1,109 @@
+DELETE /api/email-filters/:id                                     email_filters.manage
+DELETE /api/mailboxes/:id                                         mailboxes.manage
+DELETE /api/sla/calendar/holidays/:id                             sla.manage
+DELETE /api/tickets/:ref/attachments/:attachmentId                tickets.edit
+DELETE /api/tickets/:ref/replies/:messageId                       tickets.reply_email
+DELETE /api/users/:id                                             users.manage
+GET    /api/analytics/                                            any of: analytics.view_all, analytics.view_engineering
+GET    /api/analytics/export                                      any of: analytics.view_all, analytics.view_engineering
+GET    /api/audit-logs/                                           audit.view
+GET    /api/auth/login-history                                    ANY SIGNED-IN USER
+GET    /api/auth/me                                               ANY SIGNED-IN USER
+GET    /api/auth/sessions                                         ANY SIGNED-IN USER
+GET    /api/catalog/categories                                    ANY SIGNED-IN USER
+GET    /api/catalog/priorities                                    ANY SIGNED-IN USER
+GET    /api/catalog/statuses                                      ANY SIGNED-IN USER
+GET    /api/dashboard/                                            ANY SIGNED-IN USER
+GET    /api/departments/                                          any of: users.view, users.manage
+GET    /api/email-filters/                                        email_filters.manage
+GET    /api/email-sync/inbound                                    email_sync.view
+GET    /api/email-sync/logs                                       email_sync.view
+GET    /api/email-sync/logs/:id                                   email_sync.view
+GET    /api/email-sync/status                                     email_sync.view
+GET    /api/login-history/                                        login_history.view
+GET    /api/mailboxes/                                            mailboxes.manage
+GET    /api/mailboxes/:id                                         mailboxes.manage
+GET    /api/mailboxes/:id/folders                                 mailboxes.manage
+GET    /api/notifications/                                        notifications.view
+GET    /api/notifications/unread-count                            notifications.view
+GET    /api/reports/history                                       reports.view
+GET    /api/reports/history/:id                                   reports.view
+GET    /api/reports/history/:id/:format                           reports.view
+GET    /api/reports/schedule                                      reports.manage
+GET    /api/roles/                                                any of: users.view, roles.manage
+GET    /api/roles/permissions                                     roles.manage
+GET    /api/setup/status                                          PUBLIC
+GET    /api/sla/                                                  sla.manage
+GET    /api/system/backups                                        backups.manage
+GET    /api/system/backups/:id                                    backups.manage
+GET    /api/system/health                                         system_health.view
+GET    /api/system/logs                                           system_health.view
+GET    /api/tickets/                                              any of: tickets.view_all, tickets.view_assigned, tickets.view_own
+GET    /api/tickets/:ref                                          any of: tickets.view_all, tickets.view_assigned, tickets.view_own
+GET    /api/tickets/:ref/attachments                              attachments.download
+GET    /api/tickets/:ref/attachments/:attachmentId/download       attachments.download
+GET    /api/tickets/:ref/history                                  any of: tickets.history_view, tickets.history_view_own
+GET    /api/tickets/:ref/messages                                 any of: tickets.view_all, tickets.view_assigned, tickets.view_own
+GET    /api/tickets/:ref/messages/:messageId/original             any of: tickets.view_all, tickets.view_assigned, tickets.view_own
+GET    /api/tickets/:ref/notes                                    tickets.notes_internal
+GET    /api/tickets/:ref/replies/:messageId                       tickets.reply_email
+GET    /api/tickets/assignees                                     any of: tickets.assign, tickets.transfer
+GET    /api/tickets/summary                                       any of: tickets.view_all, tickets.view_assigned, tickets.view_own
+GET    /api/users/                                                users.view
+GET    /api/users/:id                                             users.view
+GET    /api/users/:id/activity                                    audit.view
+GET    /api/users/:id/login-history                               login_history.view
+PATCH  /api/catalog/categories/:code                              settings.manage
+PATCH  /api/departments/:id                                       users.manage
+PATCH  /api/email-filters/:id                                     email_filters.manage
+PATCH  /api/mailboxes/:id                                         mailboxes.manage
+PATCH  /api/tickets/:ref                                          tickets.edit
+PATCH  /api/tickets/:ref/replies/:messageId                       tickets.reply_email
+PATCH  /api/users/:id                                             users.manage
+POST   /api/auth/change-password                                  ANY SIGNED-IN USER
+POST   /api/auth/forgot-password                                  PUBLIC
+POST   /api/auth/login                                            PUBLIC
+POST   /api/auth/logout                                           PUBLIC
+POST   /api/auth/logout-all                                       ANY SIGNED-IN USER
+POST   /api/auth/password-reset                                   PUBLIC
+POST   /api/auth/refresh                                          PUBLIC
+POST   /api/departments/                                          users.manage
+POST   /api/email-filters/                                        email_filters.manage
+POST   /api/email-filters/test                                    email_filters.manage
+POST   /api/email-sync/inbound/:id/release                        email_sync.manage
+POST   /api/email-sync/inbound/:id/retry                          email_sync.manage
+POST   /api/mailboxes/                                            mailboxes.manage
+POST   /api/mailboxes/:id/sync                                    email_sync.manage
+POST   /api/mailboxes/:id/test                                    mailboxes.manage
+POST   /api/mailboxes/:id/test-send                               mailboxes.manage
+POST   /api/notifications/:id/read                                notifications.view
+POST   /api/notifications/read-all                                notifications.view
+POST   /api/reports/generate                                      reports.send
+POST   /api/reports/history/:id/send                              reports.send
+POST   /api/reports/schedule/test-email                           reports.send
+POST   /api/setup/                                                PUBLIC
+POST   /api/sla/calendar/holidays                                 sla.manage
+POST   /api/system/backups                                        backups.manage
+POST   /api/system/backups/:id/verify                             backups.manage
+POST   /api/tickets/                                              tickets.create
+POST   /api/tickets/:ref/assign                                   tickets.assign
+POST   /api/tickets/:ref/attachments                              attachments.upload
+POST   /api/tickets/:ref/messages                                 tickets.add_info
+POST   /api/tickets/:ref/notes                                    tickets.notes_internal
+POST   /api/tickets/:ref/replies                                  tickets.reply_email
+POST   /api/tickets/:ref/replies/:messageId/send                  tickets.reply_email
+POST   /api/tickets/:ref/status                                   any of: tickets.update_status, tickets.complete, tickets.reopen, tickets.reopen_own
+POST   /api/tickets/:ref/transfer                                 tickets.transfer
+POST   /api/users/                                                users.manage
+POST   /api/users/:id/activate                                    users.manage
+POST   /api/users/:id/deactivate                                  users.manage
+POST   /api/users/:id/reset-password                              users.reset_password
+POST   /api/users/:id/unlock                                      users.manage
+PUT    /api/reports/schedule                                      reports.manage
+PUT    /api/roles/:code/permissions                               roles.manage
+PUT    /api/sla/calendar/hours                                    sla.manage
+PUT    /api/sla/policies/:priority                                sla.manage
+PUT    /api/sla/settings                                          sla.manage
+PUT    /api/system/backups/settings                               backups.manage
+PUT    /api/users/:id/engineer-profile                            users.manage
+PUT    /api/users/:id/role                                        users.change_role

@@ -21,8 +21,11 @@ export interface AppContext {
     | 'REFRESH_TOKEN_TTL_DAYS'
     | 'NEXTICKET_SETUP_TOKEN'
     | 'LOGIN_RATE_LIMIT_PER_MINUTE'
+    | 'LOGIN_RATE_LIMIT_PER_IP_PER_MINUTE'
+    | 'SESSION_MAX_AGE_DAYS'
     | 'GRAPH_API_URL'
     | 'GRAPH_LOGIN_URL'
+    | 'APP_PUBLIC_URL'
     | 'STORAGE_DIR'
     | 'BACKUP_DIR'
   >;

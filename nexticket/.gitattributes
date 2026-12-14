@@ -1,0 +1,2 @@
+# Test snapshots are compared byte for byte: keep LF on every checkout (Windows included).
+apps/server/test/__snapshots__/** text eol=lf

@@ -15,6 +15,7 @@ import { buildExcel } from '../reports/excel.js';
 import { buildPdf } from '../reports/pdf.js';
 import { fileName, nextOccurrence } from '../reports/service.js';
 import { RANGE_PRESETS, resolveRange } from '../services/analytics.js';
+import { date } from './analytics.js';
 
 const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'must be YYYY-MM');
 const emails = z.array(emailSchema).max(50);
@@ -37,7 +38,8 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 function sendFile(res: Response, bytes: Buffer, name: string, type: string) {
   res.setHeader('Content-Type', type);
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  // Names are built by the server, but keep the header safe whatever goes into them.
+  res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/[^A-Za-z0-9._-]/g, '_')}"`);
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.end(bytes);
 }
@@ -218,8 +220,8 @@ export function registerAnalyticsExport(r: SecureRouter, ctx: AppContext): void 
   const Query = z.object({
     format: z.enum(['pdf', 'xlsx']),
     range: z.enum(RANGE_PRESETS).default('last30'),
-    from: z.string().optional(),
-    to: z.string().optional(),
+    from: date.optional(),
+    to: date.optional(),
   }).strict();
   r.get('/export', { anyPermission: ['analytics.view_all', 'analytics.view_engineering'] }, async (req, res) => {
     const auth = requireAuth(req);

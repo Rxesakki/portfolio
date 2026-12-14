@@ -51,7 +51,8 @@ export function NotificationsPage() {
       await api.post(`/notifications/${n.id}/read`).catch(() => undefined);
       refresh();
     }
-    if (n.link) navigate(n.link);
+    // Only in-app paths: never an external or protocol-relative address.
+    if (n.link && n.link.startsWith('/') && !n.link.startsWith('//')) navigate(n.link);
   }
 
   return (

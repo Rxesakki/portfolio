@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-14
-**Current phase:** Phase 10 complete ✅ (email features verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 11 (security testing and quality assurance).
+**Current phase:** Phase 11 complete ✅ (email features verified against a simulated Microsoft Graph; real-tenant test pending an Azure app registration). Next: Phase 12 (Windows EXE packaging and Ubuntu deployment).
 
 ## Phase tracker
 
@@ -17,8 +17,8 @@
 | 8 | SLA and notifications | ✅ Complete, verified in the browser |
 | 9 | Monthly reports and email scheduling | ✅ Complete, verified in the browser; real tenant pending |
 | 10 | System monitoring and backup | ✅ Complete, verified in the browser and on the command line |
-| 11 | Security testing and QA | ⬜ Next |
-| 12 | Windows EXE packaging and Ubuntu deployment | ⬜ Not started |
+| 11 | Security testing and QA | ✅ Complete: 3 independent reviews, access matrix, all findings fixed or recorded |
+| 12 | Windows EXE packaging and Ubuntu deployment | ⬜ Next |
 
 ## Phase 1: database and skeleton
 
@@ -152,6 +152,39 @@ See `docs/SYSTEM_MONITORING.md` and `docs/BACKUP_AND_RECOVERY.md`. Summary:
 - **Restore:** server command only. It requires the service stopped, the database name typed, a verified backup of the same database version, and takes a safety backup first. Backup history, logs and worker state are kept.
 - Migration 012. Carried-over issue 11 (replies stuck in QUEUED) now shows on System Health.
 
+## Phase 11: security testing and quality assurance
+
+See `docs/SECURITY.md` (controls, findings and fixes, accepted risks) and `docs/QA_CHECKLIST.md` (every Module 24 item mapped to its tests).
+
+- **Three independent code reviews** (authentication and access control; untrusted input, files and data; web app): no critical issues, no broken per-ticket access control. Each finding was verified, fixed test-first and, where it matters, mutation-checked.
+- **Fixed:**
+  - sign-in lockout race and rate-limit keys (atomic attempt reservation);
+  - token refresh limited per session instead of per office IP;
+  - Super Admin accounts protected from delegated user admins, and no self role change;
+  - forged inbound email senders (Exchange authentication results decide; unverified mail becomes a new, marked ticket);
+  - backup Unicode corruption plus content hashes in verification;
+  - one answer for every failed sign-in;
+  - reset links voided by a password change;
+  - 30-day absolute session lifetime;
+  - setup token always required;
+  - analytics export date validation;
+  - SQL redacted from logs;
+  - forwards hidden from requesters;
+  - restore from a private verified copy;
+  - the web app keeps the session through network failures;
+  - notification links checked.
+- **New:**
+  - self-service "Forgot password?" (emailed single-use link, same answer for every account);
+  - a reset and invitation page in the web app;
+  - "Sender not verified" mark in conversations;
+  - `APP_PUBLIC_URL`, `LOGIN_RATE_LIMIT_PER_IP_PER_MINUTE` and `SESSION_MAX_AGE_DAYS` settings.
+- **Black-box tests:**
+  - every route called as every role (exact 403s);
+  - hostile input to every route (no 5xx);
+  - a reviewed inventory of every route's access rule that fails on unreviewed changes;
+  - the exact route list a Normal User can reach.
+- Migration 013. `npm audit`: 0 vulnerabilities.
+
 ## Test results (2026-12-14, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
@@ -162,17 +195,33 @@ See `docs/SYSTEM_MONITORING.md` and `docs/BACKUP_AND_RECOVERY.md`. Summary:
 | `apps/server` `test/sla-notifications.test.ts` | ✅ 18/18 | targets from the policy and IST business-hours due times; staff see SLA and requesters don't; policy edits only affect new tickets; priority change re-targets; pause and the pause setting; holiday and hours changes move due times; configuration validation, admin-only access and audit; no SLA without an active policy; approaching then breached alerts, once each, to the right people; overdue filter and dashboard; completed tickets' results kept and skipped afterwards; each notification type to the right recipients and never to the actor (including an engineer raising or picking up a ticket); a requester's own reply doesn't notify them; exactly-once on rerun and cursor replay; writing the same notification twice is a no-op; waiting for history to settle; deactivated users skipped; own-only notification API with read and read-all |
 | `apps/server` `test/reports.test.ts` | ✅ 16/16 | next run time in IST (including month and day edges), previous month by the IST calendar, placeholders and file names, PDF text without a Unicode font; a November report from fixed 2025 records: received/completed/open/in progress/waiting/pending at month end (a ticket completed in December is still open in November, October backlog included, October ticket completed in November counted); PDF header and file names; the 10 Excel sheets and their rows; a `=HYPERLINK(...)` subject stays text; IST times in Excel; files stored outside the database; previous-month preview; future and invalid months refused; concurrent generation refused; report permissions; schedule validation and saving (receivers de-duplicated, next run on the 1st at 09:00 IST); test email; two servers ticking at once generate and send one report with both files, the right subject, message and Cc, then move to next month and never repeat; a failed send is logged, notified and retried after the wait, not before; retries stop at 3 and an admin can resend; files over 3 MB are not sent and the reason is logged; history shows sender, receivers and statuses; PDF-only schedules; analytics export as Excel and PDF with requester data only for admins |
 | `apps/server` `test/system-backup.test.ts` | ✅ 26/26 | threshold rules (workers, disk, backups, mailboxes); credential scrubbing (bearer, JWT, `client_secret=`, URL passwords, sensitive field names) and storage through the real logger; logs API filters and access; heartbeats (success, failures, recovery, shutdown release of the process's own workers only); the eight health checks, workers failed until they run, stuck replies, no secret in the response, access; failure alerts once and again only after recovery; log retention; backup in the background, encrypted (no readable text), verified, complete; one at a time; verification catches a changed byte, an outside copy, another key, wrong row counts and a cut-short archive; restore refuses a wrong confirmation and another database version; restore returns every table to an exact snapshot (timestamps, binary secrets, JSON, generated columns, Unicode), brings back a deleted file, keeps history, takes a valid safety backup; the safety backup goes back again; daily schedule once a day, retry after 30 min and not before, off, notifications; retention keeps the newest verified; interrupted runs; settings validation, audit, access |
-| `apps/web` | ✅ 20/20 | as Phase 9 plus the System nav item; health states in words; the restore command; sizes in GB |
-| Mutation checks | ✅ | earlier phases as before; fifteen Phase 10 safeguards switched off one at a time, each caught (restore confirmation, database version check, generated columns left out, history kept on restore, row-count check, checksum check, keep-newest retention, retry wait, safety backup, retention in the daily run, bearer scrubbing, sensitive field masking, request lines skipped, worker lateness, heartbeat recording). Two first slipped through and got new tests; one more is equivalent (the failure-alert condition is already implied). Eight Phase 9 safeguards switched off one at a time, each caught (once-per-month key, retry wait, retry limit, 3 MB limit, status at month end, requester data for admins only, formula-safe Excel text, future months). The retry wait first slipped through; its test now uses the database clock. Also twelve Phase 8 safeguards switched off one at a time, each caught (holidays, pause, on-target rule, actor exclusion, inactive users, settle window, breach alert once, fixed targets, SLA hidden from requesters, own notifications only, no re-sending, database-clock stamps). Four of these first slipped through; new tests now cover them |
+| `apps/server` `test/access-matrix.test.ts` | ✅ 12/12 | every route as every role (403 before any input is read); no 5xx for hostile input on any route, for any role or without a token; malformed JSON; reviewed rule inventory; the Normal User route list |
+| `apps/server` `test/auth-hardening.test.ts` | ✅ 13/13 | concurrent guesses limited to the allowed tries whatever the spelling; lock expiry; one answer for unknown, wrong, locked and inactive; rate limits ignore case and spaces; refresh limited per session (four people behind one IP); reset links voided by a password change; absolute session lifetime; Super Admin accounts safe from delegated user admins; no self role change; delegation still works for ordinary accounts; forgot password (emailed single-use link, sessions signed out, same answer for every account, newer link replaces older) |
+| Phase 11 additions elsewhere | ✅ | sender authentication (unit), forged staff and requester senders, DMARC-passed outside mail, the switch-off setting; forwards hidden from requesters; analytics export dates; SQL redaction in logs; Unicode byte-for-byte backups and content hashes |
+| `apps/web` | ✅ 25/25 | as Phase 10 plus forgot password, the reset page (token from the fragment, removed from the address bar, mismatch check, invalid link), and the session surviving network failures and busy servers |
+| Mutation checks | ✅ | earlier phases as before; Phase 11: sender verification (two caught, one equivalent: staff status is already gated by the participant check), the route inventory (weakening one rule fails two tests). Fifteen Phase 10 safeguards switched off one at a time, each caught (restore confirmation, database version check, generated columns left out, history kept on restore, row-count check, checksum check, keep-newest retention, retry wait, safety backup, retention in the daily run, bearer scrubbing, sensitive field masking, request lines skipped, worker lateness, heartbeat recording). Two first slipped through and got new tests; one more is equivalent (the failure-alert condition is already implied). Eight Phase 9 safeguards switched off one at a time, each caught (once-per-month key, retry wait, retry limit, 3 MB limit, status at month end, requester data for admins only, formula-safe Excel text, future months). The retry wait first slipped through; its test now uses the database clock. Also twelve Phase 8 safeguards switched off one at a time, each caught (holidays, pause, on-target rule, actor exclusion, inactive users, settle window, breach alert once, fixed targets, SLA hidden from requesters, own notifications only, no re-sending, database-clock stamps). Four of these first slipped through; new tests now cover them |
+| In the browser (Phase 11) | ✅ | Scratch database seeded through the API. "Forgot password?" from the sign-in page, the confirmation, and the reset email received by the simulated mailbox, with no link or token in the server log. A reset link opened the reset page, which removed the token from the address bar; the new password then signed in. A forged email using an engineer's address became its own ticket, not linked to the account, and marked "Sender not verified" in the conversation. Scratch database removed |
 | In the browser and command line (Phase 10) | ✅ | API with workers on, the simulated Microsoft 365 server and a scratch database seeded through the API: Health showed all eight checks with live data (the daily backup had already run by itself; the report email off as a Warning); Logs listed and expanded entries; Back up now made a verified backup; restore dialog shows the command. Command line: `verify` refused a backup made with another key; `create`, `list`; `restore` refused while the service ran and with a wrong confirmation, then restored 38 tables after a safety backup, undoing a deleted ticket and a changed title; afterwards Health correctly reported the test mailbox's secret as undecryptable under the new key (the documented key requirement) and history showed the "Before restore" backup; no script errors; scratch database removed |
 | In the browser (Phase 9) | ✅ | API with workers on and the simulated Microsoft 365 server, scratch database seeded through the API: saved the schedule (sender, two To, one Cc) and saw the next run; sent a test email; generated November 2026 with email: the simulated mailbox received the right subject, receivers and both files; report detail shows month-end figures, previous month, sender, receivers and the attempt; history lists files and email status; the PDF was rendered and checked page by page (tiles, comparison, trend chart, tables continuing across pages with headers, footers); Analytics Excel export downloaded; a regenerated report matched Analytics for the same month exactly; no script errors; scratch database removed |
 | In the browser (Phase 8) | ✅ | API with workers on, a scratch database seeded through the API: SLA column and states in the ticket list; a ticket showing first response Met and resolution Overdue; notification badge and page filled by the background worker ("New ticket", requester reply, then SLA breaches after the SLA worker's pass); clicking a notification opens the ticket and marks it read; Settings → SLA: saved a target, added a holiday, targets shown in business hours; no script or server errors; scratch database removed afterwards |
 
-**Total: 325/325 tests passing (305 server, 20 web).**
+**Total: 361/361 tests passing (336 server, 25 web).**
 
 ### Bugs found and fixed by tests
 
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
+- Phase 11 (found by the reviews and confirmed by tests that failed first):
+  - **Sign-in lockout race:** concurrent guesses were all checked before any failure was recorded.
+  - **Rate limits:** sign-in was keyed on the raw identifier, so case and spaces made new buckets; refresh was keyed per office IP.
+  - **Delegated user admins** could reset a Super Admin's password; the test showed the takeover live.
+  - **Forged inbound senders** were trusted as staff or participants.
+  - **Backup reader** corrupted multi-byte text split across chunks, and verification couldn't notice. This was my own Phase 10 bug: its Unicode test text was too short to cross a chunk boundary.
+  - Reset links survived a password change, and sessions had no absolute lifetime.
+  - Analytics export dates weren't validated.
+  - A network blip during token refresh signed users out.
+  - Requesters could see forwards.
+  - The web app had no page for reset or invitation links.
+  - Found while testing: tests hard-coded the database version (updated to read it). Python edit scripts twice turned `\n` escapes into real line breaks; caught by the compiler each time.
 - Phase 10:
   - **Backups silently left out every `created_at`/`updated_at` column.** Generated columns were excluded with `EXTRA LIKE '%GENERATED%'`, but MySQL marks `DEFAULT CURRENT_TIMESTAMP` columns `DEFAULT_GENERATED`. Restored rows would have had the restore time as their creation time. Caught by the exact-snapshot restore test; now uses `GENERATION_EXPRESSION`.
   - The restore command would have refused for up to 2 minutes after a clean stop (recent heartbeats). Found while running it by hand; a clean shutdown now releases the process's workers.
@@ -217,10 +266,10 @@ See `docs/SYSTEM_MONITORING.md` and `docs/BACKUP_AND_RECOVERY.md`. Summary:
 1. **Deployment target**: the owner will host it on the existing server fleet. Server choice and SSH access are needed before Phase 12.
 2. NexTicket currently sits inside the portfolio repository. It should probably move to its own repository before anything is pushed.
 3. Docker Desktop on the dev PC crashes at startup, so tests use MySQL in the WSL `Ubuntu-24.04` distro (see `docs/DATABASE.md`).
-4. Self-service "forgot password": outbound mail works and the web app exists, but the reset page and the email sending it are not built yet (planned with the Users & Teams screens). Admin-issued reset links work now.
+4. ~~Self-service "forgot password"~~ resolved in Phase 11: emailed single-use link and a reset/invitation page. Needs `APP_PUBLIC_URL` and a connected mailbox to send from.
 5. ~~Unlinked tickets from people who get an account later~~ resolved in Phase 5: tickets are linked when the account is created or its email changes.
 6. `resolutionMinutes` is wall-clock time. Business-hours SLA time (calendar, holidays) is Phase 8, which fills `ticket_sla`.
-7. Malware scanning is not wired yet: every file is `scan_status = PENDING` (downloads allowed, INFECTED blocked). A scanner (e.g. ClamAV) comes with monitoring and security in Phases 10–11.
+7. Malware scanning is not wired yet: every file is `scan_status = PENDING` (downloads allowed, INFECTED blocked). Not done in Phases 10–11: a scanner (ClamAV) belongs in the Phase 12 server image, and the hook will be wired then.
 8. **Real Microsoft 365 test pending:** needs an Azure app registration (tenant id, client id, client secret, `Mail.Read` + `Mail.Send` with admin consent, ideally an application access policy). Steps are in `docs/EMAIL_SYNC.md`. Everything is tested against a simulated Graph server until then.
 9. Outlook desktop (COM) and delegated sign-in mailboxes are deferred to the Windows app (Phase 12); Graph app-only covers Microsoft 365.
 10. Outbound attachments are limited to 3 MB per email (Graph's inline limit); larger files need Graph upload sessions (not yet). This applies to replies and to report emails; an oversized report is not sent and the reason is logged.
@@ -229,10 +278,11 @@ See `docs/SYSTEM_MONITORING.md` and `docs/BACKUP_AND_RECOVERY.md`. Summary:
 13. **Keep `NEXTICKET_ENCRYPTION_KEY` safe and unchanged.** Backups and stored mailbox secrets can only be read with it. It belongs in the fleet's secret store, apart from the backups.
 14. Restore is a server command by design (destructive; the service must be stopped). The web page shows the exact command.
 15. Backups stay on the server until Phase 12 adds an off-server copy (e.g. nightly rsync to the fleet's backup host).
+16. **Phase 11 accepted risks** (details in `docs/SECURITY.md`): clickjacking headers and the trusted-proxy setup come with Nginx in Phase 12; refresh token in sessionStorage (an HttpOnly cookie is being considered for Phase 12); a duplicated browser tab signs both tabs out; `style-src 'unsafe-inline'` for charts; engineers see all tickets by default (policy).
+17. The ticket Details panel shows a forged sender's display name; the "Sender not verified" mark is in the conversation only.
 
-## Next phase (11)
+## Next phase (12)
 
-Security testing and quality assurance (Module 24):
-- Security review across the API and web app: access control on every route, input validation, injection, file handling, headers and CSP, rate limits, session handling, secrets in logs.
-- Dependency audit and the remaining hardening: the malware-scanner hook for attachments, self-service password reset.
-- End-to-end QA of the main flows, the Module 24 checklist, and the fixes that come out of it.
+Windows EXE packaging and Ubuntu deployment (Modules 22–23):
+- Docker image (with a Unicode font for report PDFs), Docker Compose, Nginx with HTTPS, `frame-ancestors`/`X-Frame-Options`, API reachable only through Nginx, database migrations, backup scripts with an off-server copy, deployment documentation for the owner's server fleet.
+- Windows desktop app (NexTicket-Setup.exe): installer, shortcuts, persistent settings, secure credential storage, logging, auto start, graceful shutdown, update-ready; API and Outlook reconnection.

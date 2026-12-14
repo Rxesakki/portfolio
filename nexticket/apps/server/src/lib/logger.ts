@@ -28,6 +28,11 @@ export const REDACT_PATHS = [
   'res.headers["set-cookie"]',
   'DB_PASSWORD',
   '*.DB_PASSWORD',
+  // mysql2 errors carry the failed statement and its values (email bodies, addresses).
+  'err.sql',
+  'err.sqlMessage',
+  '*.err.sql',
+  '*.err.sqlMessage',
 ];
 
 /** A second destination (the System Health log store) that receives info and above. */

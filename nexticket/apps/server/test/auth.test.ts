@@ -294,8 +294,8 @@ describe('user management and RBAC', () => {
     expect(after.status).toBe(401);
     expect((await request(app).post('/api/auth/refresh').send({ refreshToken: engineer.refreshToken })).status).toBe(401);
     const denied = await request(app).post('/api/auth/login').send({ identifier: 'asha.eng', password: 'Copper-Kettle-9999' });
-    expect(denied.status).toBe(403);
-    expect(denied.body.error.code).toBe('ACCOUNT_INACTIVE');
+    expect(denied.status).toBe(401); // same answer as a wrong password
+    expect(denied.body.error.code).toBe('INVALID_CREDENTIALS');
 
     expect((await as(admin.accessToken).post(`/api/users/${engineerId}/activate`)).status).toBe(200);
     engineer = await login('asha.eng', 'Copper-Kettle-9999');
@@ -394,7 +394,8 @@ describe('account lockout', () => {
   it('locks after the configured failures, even for the right password, until an admin unlocks', async () => {
     for (let i = 0; i < 5; i++) await login('asha.eng', `Bad-Password-${i}xx`, 401);
     const locked = await request(app).post('/api/auth/login').send({ identifier: 'asha.eng', password: 'Copper-Kettle-7777' });
-    expect(locked.status).toBe(423);
+    expect(locked.status).toBe(401);
+    expect(locked.body.error.code).toBe('INVALID_CREDENTIALS');
     expect(Number((await one("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'auth.account_locked'")).n)).toBe(1);
     const view = await as(admin.accessToken).get(`/api/users/${engineerId}`);
     expect(view.body.isLocked).toBe(true);
@@ -457,6 +458,7 @@ describe('deny by default', () => {
     'POST /api/auth/refresh',
     'POST /api/auth/logout',
     'POST /api/auth/password-reset',
+    'POST /api/auth/forgot-password',
   ];
 
   it('has exactly the intended public routes', () => {

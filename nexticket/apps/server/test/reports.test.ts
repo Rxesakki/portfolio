@@ -358,5 +358,8 @@ describe('analytics export', () => {
     expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
     expect((await as(alice).get(`${q}&format=pdf`)).status).toBe(403);
     expect((await as(admin).get(`${q}&format=docx`)).status).toBe(400);
+    // Dates are validated like the Analytics page (no server error, nothing odd in the file name).
+    expect((await as(admin).get('/api/analytics/export?format=xlsx&range=custom&from=2026-02-30&to=2026-03-01')).status).toBe(400);
+    expect((await as(admin).get('/api/analytics/export?format=pdf&range=custom&from=2026-01-01%22x&to=2026-03-01')).status).toBe(400);
   });
 });

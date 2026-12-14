@@ -494,9 +494,9 @@ export function registerTicketRoutes(r: SecureRouter, ctx: AppContext): void {
     const [rows] = await ctx.pool.query<RowDataPacket[]>(
       `SELECT m.id, m.direction, m.message_type, m.from_name, m.from_email, m.to_recipients, m.cc_recipients,
               m.subject, m.body_text, m.send_status, m.sent_at, m.received_at, m.created_at,
-              m.author_user_id, u.full_name AS author_name
+              m.author_user_id, u.full_name AS author_name, m.sender_verified
        FROM ticket_messages m LEFT JOIN users u ON u.id = m.author_user_id
-       WHERE m.ticket_id = ? ${staff ? '' : "AND (m.direction = 'INBOUND' OR m.send_status = 'SENT')"}
+       WHERE m.ticket_id = ? ${staff ? '' : "AND (m.direction = 'INBOUND' OR (m.send_status = 'SENT' AND m.message_type <> 'FORWARD'))"}
        ORDER BY m.created_at, m.id`,
       [id],
     );
@@ -506,6 +506,7 @@ export function registerTicketRoutes(r: SecureRouter, ctx: AppContext): void {
         direction: m.direction,
         type: m.message_type,
         from: { name: m.from_name ?? null, email: m.from_email ?? null },
+        ...(m.sender_verified === 0 ? { senderVerified: false } : {}),
         to: m.to_recipients ?? [],
         cc: m.cc_recipients ?? [],
         subject: m.subject ?? null,

@@ -1,4 +1,5 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { senderVerified } from './sender-auth.js';
 import type { Logger } from 'pino';
 import { parseTicketNumber } from '@nexticket/shared';
 import { withTransaction } from '../db/pool.js';
@@ -49,6 +50,8 @@ interface Sender {
   userId: number | null;
   departmentId: number | null;
   isStaff: boolean;
+  /** Exchange vouched for the From address (see sender-auth.ts). */
+  verified: boolean;
 }
 
 interface SavedAttachment extends StoredFile {
@@ -241,12 +244,16 @@ export class EmailProcessor {
       [email],
     );
     const user = u[0];
+    // An unauthenticated From address could be anyone's: it is never treated as a staff member,
+    // a participant of an existing ticket, or a user account (the mail becomes a new ticket).
+    const verified = !(await this.settings.get('email.require_verified_sender', true)) || senderVerified(content.headers, email);
     return {
       email,
       name: clip(content.message.from?.name || user?.full_name || email.split('@')[0] || email, 150)!,
-      userId: user ? Number(user.id) : null,
-      departmentId: user?.department_id ?? null,
-      isStaff: !!user && user.status === 'ACTIVE' && !!Number(user.staff),
+      userId: user && verified ? Number(user.id) : null,
+      departmentId: verified ? (user?.department_id ?? null) : null,
+      isStaff: verified && !!user && user.status === 'ACTIVE' && !!Number(user.staff),
+      verified,
     };
   }
 
@@ -289,6 +296,7 @@ export class EmailProcessor {
 
   /** Is the sender already part of this ticket's conversation? */
   private async isParticipant(conn: PoolConnection, ticketId: number, sender: Sender): Promise<boolean> {
+    if (!sender.verified) return false;
     if (sender.isStaff) return true;
     const [rows] = await conn.query<RowDataPacket[]>(
       `SELECT 1 FROM tickets t WHERE t.id = ? AND (t.requester_email = ? OR (? IS NOT NULL AND t.requester_user_id = ?))
@@ -430,6 +438,7 @@ export class EmailProcessor {
           source: 'EMAIL', inboundEmailId: row.id, mailbox: mailbox.email_address, priority: priorityCode, category: categoryCode,
           ...(related ? { relatedTicket: related.ticket_number, reason: 'reply to a ticket completed outside the reopen window' } : {}),
           ...(unverified ? { unverifiedThreadTicketId: unverified } : {}),
+          ...(sender.verified ? {} : { senderVerified: false }),
         },
       },
     ]);
@@ -458,6 +467,7 @@ export class EmailProcessor {
         conversation_id: clip(m.conversationId, 255),
         from_name: clip(sender.name, 255),
         from_email: clip(sender.email, 254),
+        sender_verified: sender.verified ? 1 : 0,
         to_recipients: JSON.stringify(m.to.map((r) => r.address)),
         cc_recipients: JSON.stringify(m.cc.map((r) => r.address)),
         subject: clip(m.subject, 998),

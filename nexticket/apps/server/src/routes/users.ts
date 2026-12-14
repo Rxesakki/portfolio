@@ -90,7 +90,23 @@ async function setCategories(conn: Parameters<typeof setUserRole>[0], userId: nu
   }
 }
 
+const isSuperAdmin = (auth: { roles: readonly string[] }) => auth.roles.includes('SUPER_ADMIN');
+
 export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: SessionService): void {
+  /**
+   * Only a Super Admin may act on a Super Admin's account. User-management permissions can be
+   * delegated (e.g. password resets to engineers); this keeps such a delegate from taking over
+   * or locking out an administrator.
+   */
+  async function guardTarget(auth: { roles: readonly string[] }, targetId: number): Promise<void> {
+    if (isSuperAdmin(auth)) return;
+    const [r] = await ctx.pool.query<RowDataPacket[]>(
+      "SELECT 1 FROM user_roles ur JOIN roles ro ON ro.id = ur.role_id WHERE ur.user_id = ? AND ro.code = 'SUPER_ADMIN' LIMIT 1",
+      [targetId],
+    );
+    if (r.length) throw forbidden('Only a Super Admin can change a Super Admin account');
+  }
+
   r.get('/', { permission: 'users.view' }, async (req, res) => {
     const auth = requireAuth(req);
     const q = ListQuery.parse(req.query);
@@ -110,6 +126,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     if (body.role !== 'NORMAL_USER' && !hasPermission(auth, 'users.change_role')) {
       throw forbidden('Assigning engineer or administrator roles requires the role-management permission');
     }
+    if (body.role === 'SUPER_ADMIN' && !isSuperAdmin(auth)) throw forbidden('Only a Super Admin can create a Super Admin');
     if (body.engineer && body.role !== 'IT_ENGINEER') throw badRequest('Engineer details apply only to IT engineers');
     if (body.password) {
       const problems = passwordProblems(body.password, body);
@@ -165,6 +182,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     const auth = requireAuth(req);
     const id = parseId(req.params.id);
     const body = UpdateUserBody.parse(req.body);
+    await guardTarget(auth, id);
     const before = await findUser(ctx.pool, id);
     const changes: Record<string, unknown> = {};
     if (body.fullName !== undefined) changes.full_name = body.fullName;
@@ -197,6 +215,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     const auth = requireAuth(req);
     const id = parseId(req.params.id);
     if (id === auth.userId) throw conflict(`You cannot ${action} your own account`);
+    await guardTarget(auth, id);
     await withTransaction(ctx.pool, async (conn) => {
       const [rows] = await conn.query<RowDataPacket[]>('SELECT is_protected, status FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [id]);
       if (!rows[0]) throw new HttpError(404, 'NOT_FOUND', 'User not found');
@@ -226,6 +245,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
   r.post('/:id/activate', { permission: 'users.manage' }, async (req, res) => {
     const auth = requireAuth(req);
     const id = parseId(req.params.id);
+    await guardTarget(auth, id);
     const [rows] = await ctx.pool.query<RowDataPacket[]>('SELECT password_hash, status FROM users WHERE id = ? AND deleted_at IS NULL', [id]);
     if (!rows[0]) throw new HttpError(404, 'NOT_FOUND', 'User not found');
     if (!rows[0].password_hash) throw conflict('This user has not accepted their invitation yet; issue a new invitation or set a password');
@@ -250,6 +270,11 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     const auth = requireAuth(req);
     const id = parseId(req.params.id);
     const { role } = z.object({ role: RoleSchema }).parse(req.body);
+    // Nobody changes their own role (no self-promotion), and only Super Admins create or
+    // change Super Admins.
+    if (role === 'SUPER_ADMIN' && !isSuperAdmin(auth)) throw forbidden('Only a Super Admin can grant the Super Admin role');
+    if (id === auth.userId) throw conflict('You cannot change your own role');
+    await guardTarget(auth, id);
     await withTransaction(ctx.pool, async (conn) => {
       const [rows] = await conn.query<RowDataPacket[]>(
         `SELECT u.is_protected, r.code AS role FROM users u
@@ -293,6 +318,7 @@ export function registerUserRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     const auth = requireAuth(req);
     const id = parseId(req.params.id);
     const body = ResetBody.parse(req.body);
+    await guardTarget(auth, id);
     const user = await findUser(ctx.pool, id);
     if (user.isProtected && id !== auth.userId && !auth.isProtected) {
       // Another admin may reset it (recovery), but it is always audited below.

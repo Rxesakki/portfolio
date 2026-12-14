@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PermissionCode } from '@nexticket/shared';
-import { api, onSignedOut, refreshSession, request, tokenStore } from './api';
+import { api, ApiError, onSignedOut, refreshSession, request, tokenStore } from './api';
 import type { Me } from './types';
 
 type AuthState =
   | { status: 'loading' }
-  | { status: 'signedOut'; reason?: 'expired' }
+  | { status: 'signedOut'; reason?: 'expired' | 'offline' }
   | { status: 'signedIn'; user: Me };
 
 interface AuthApi {
@@ -33,12 +33,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      if (tokenStore.getRefresh() && (await refreshSession())) {
-        try {
+      try {
+        if (tokenStore.getRefresh() && (await refreshSession())) {
           await loadMe();
           return;
-        } catch {
-          /* fall through to signed out */
+        }
+      } catch (err) {
+        // Server unreachable: the session is kept for when it is back.
+        if (alive && err instanceof ApiError && err.code === 'OFFLINE') {
+          setState({ status: 'signedOut', reason: 'offline' });
+          return;
         }
       }
       if (alive) setState({ status: 'signedOut' });

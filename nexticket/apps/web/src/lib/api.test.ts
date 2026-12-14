@@ -77,4 +77,23 @@ describe('API client', () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.getItem('nexticket.rt')).toBe('secret-refresh');
   });
+
+  it('a dropped connection or a busy server never signs anyone out', async () => {
+    const signedOut = vi.fn();
+    const off = onSignedOut(signedOut);
+    for (const refreshAnswer of [() => Promise.reject(new TypeError('Failed to fetch')), () => Promise.resolve(json(429, { error: { code: 'RATE_LIMITED', message: 'wait' } }))]) {
+      tokenStore.access = 'old';
+      tokenStore.setRefresh('refresh-1');
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/auth/refresh' ? refreshAnswer() : json(401, { error: { code: 'TOKEN_INVALID', message: 'expired' } }))));
+      const err = await api.get('/a').catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(tokenStore.getRefresh()).toBe('refresh-1');
+    }
+    // And a request that can't reach the server at all says so.
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+    tokenStore.access = 'ok';
+    expect(await api.get('/a').catch((e: ApiError) => e.code)).toBe('OFFLINE');
+    expect(signedOut).not.toHaveBeenCalled();
+    off();
+  });
 });

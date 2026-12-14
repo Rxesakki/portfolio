@@ -1,10 +1,12 @@
 import type { Request } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import type { RowDataPacket } from 'mysql2/promise';
+import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
 import { getDummyHash, hashPassword, needsRehash, passwordProblems, verifyPassword } from '../auth/passwords.js';
-import { consumePasswordToken } from '../auth/password-tokens.js';
+import { consumePasswordToken, issuePasswordToken, voidPasswordTokens } from '../auth/password-tokens.js';
+import { credentialsOf, loadMailbox } from '../email/mailboxes.js';
 import type { ClientMeta, SessionService } from '../auth/sessions.js';
+import { hashToken } from '../auth/tokens.js';
 import type { AppContext } from '../context.js';
 import { withTransaction } from '../db/pool.js';
 import { badRequest, HttpError } from '../lib/errors.js';
@@ -23,8 +25,22 @@ const RefreshBody = z.object({ refreshToken: z.string().min(20).max(200), client
 const LogoutBody = z.object({ refreshToken: z.string().min(20).max(200) });
 const ChangePasswordBody = z.object({ currentPassword: z.string().min(1).max(256), newPassword: z.string().max(256) });
 const ResetBody = z.object({ token: z.string().min(20).max(200), newPassword: z.string().max(256) });
+const ForgotBody = z.object({ identifier: z.string().trim().min(1).max(254) });
 
-const INVALID_CREDENTIALS = () => new HttpError(401, 'INVALID_CREDENTIALS', 'Invalid username or password');
+/**
+ * One answer for every failed sign-in (unknown account, wrong password, locked, inactive), so
+ * the response never reveals whether an account exists or a password was right.
+ */
+const INVALID_CREDENTIALS = () =>
+  new HttpError(401, 'INVALID_CREDENTIALS', 'The username or password is incorrect, or the account is locked or not active. If you keep seeing this, contact your administrator.');
+
+/**
+ * The same account can be named many ways (case, spaces, accents under MySQL's
+ * accent-insensitive collation). Rate limits use one spelling for all of them.
+ */
+export function normalizeIdentifier(s: string): string {
+  return s.normalize('NFKD').replace(/\p{M}/gu, '').trim().toLowerCase();
+}
 
 function meta(req: Request, clientType: 'DESKTOP' | 'WEB'): ClientMeta {
   return { clientType, ip: req.ip, userAgent: req.get('user-agent') };
@@ -55,19 +71,32 @@ export async function meResponse(ctx: AppContext, req: Request) {
 }
 
 export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: SessionService): void {
-  const limiter = rateLimit({
-    windowMs: 60_000,
-    limit: ctx.env.LOGIN_RATE_LIMIT_PER_MINUTE,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    // Per client IP + account, so one noisy user behind an office NAT doesn't lock out colleagues.
-    keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? '')}|${String(req.body?.identifier ?? req.path).toLowerCase().slice(0, 254)}`,
-    handler: (_req, res) => {
-      res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many attempts, please wait a minute' } });
-    },
-  });
+  const limit = (max: number, key: (req: Request) => string) =>
+    rateLimit({
+      windowMs: 60_000,
+      limit: max,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      keyGenerator: (req) => `${req.path}|${key(req)}`,
+      handler: (_req, res) => {
+        res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many attempts, please wait a minute' } });
+      },
+    });
+  const ip = (req: Request) => ipKeyGenerator(req.ip ?? '');
+  // Sign-in: per client IP + account (one noisy user behind an office NAT doesn't block colleagues),
+  // and an overall cap per IP so trying many accounts or spellings doesn't multiply the allowance.
+  const loginPerAccount = limit(ctx.env.LOGIN_RATE_LIMIT_PER_MINUTE, (req) => `${ip(req)}|${normalizeIdentifier(String(req.body?.identifier ?? '')).slice(0, 254)}`);
+  const loginPerIp = limit(ctx.env.LOGIN_RATE_LIMIT_PER_IP_PER_MINUTE, ip);
+  // Token-based routes: per token, so everyone behind one IP isn't sharing a bucket.
+  const perToken = (field: string) =>
+    limit(ctx.env.LOGIN_RATE_LIMIT_PER_MINUTE, (req) => {
+      const t = req.body?.[field];
+      return typeof t === 'string' && t ? hashToken(t.slice(0, 200)) : `ip:${ip(req)}`;
+    });
+  const tokenRoutesPerIp = limit(ctx.env.LOGIN_RATE_LIMIT_PER_IP_PER_MINUTE * 10, ip);
+  const perUser = limit(ctx.env.LOGIN_RATE_LIMIT_PER_MINUTE, (req) => `user:${req.auth?.userId ?? ip(req)}`);
 
-  r.post('/login', 'public', limiter, async (req, res) => {
+  r.post('/login', 'public', loginPerIp, loginPerAccount, async (req, res) => {
     const body = LoginBody.parse(req.body);
     const ident = body.identifier.toLowerCase();
     const [rows] = await ctx.pool.query<RowDataPacket[]>(
@@ -83,23 +112,26 @@ export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: S
       throw INVALID_CREDENTIALS();
     }
     const userId = Number(u.id);
-    if (u.status === 'LOCKED' || (u.locked_until && (u.locked_until as Date).getTime() > Date.now())) {
+    // Reserve this attempt before checking the password, in one statement, so a burst of
+    // concurrent guesses can't all slip past the lock: the attempt that reaches the limit sets
+    // the lock, and later ones find it set. An expired lock starts the count again.
+    // (MySQL applies SET assignments left to right: locked_until sees the new count.)
+    const max = await ctx.settings.getNumber('security.max_failed_logins', 5);
+    const minutes = await ctx.settings.getNumber('security.lockout_minutes', 15);
+    const [reserved] = await ctx.pool.query<ResultSetHeader>(
+      `UPDATE users SET
+         failed_login_count = IF(locked_until IS NOT NULL AND locked_until <= UTC_TIMESTAMP(3), 0, failed_login_count) + 1,
+         locked_until = IF(failed_login_count >= ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MINUTE), IF(locked_until <= UTC_TIMESTAMP(3), NULL, locked_until))
+       WHERE id = ? AND status <> 'LOCKED' AND (locked_until IS NULL OR locked_until <= UTC_TIMESTAMP(3))`,
+      [max, minutes, userId],
+    );
+    if (reserved.affectedRows === 0) {
+      await verifyPassword(await getDummyHash(), body.password); // same cost as a real attempt
       await recordLogin(ctx, req, { userId, identifier: ident, success: false, reason: 'LOCKED', clientType: body.clientType });
-      throw new HttpError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked. Try again later or contact an administrator.');
+      throw INVALID_CREDENTIALS();
     }
 
     if (!(await verifyPassword(u.password_hash as string, body.password))) {
-      const max = await ctx.settings.getNumber('security.max_failed_logins', 5);
-      const minutes = await ctx.settings.getNumber('security.lockout_minutes', 15);
-      // Assignments apply left to right, so locked_until sees the incremented count.
-      await ctx.pool.query(
-        `UPDATE users SET
-           failed_login_count = failed_login_count + 1,
-           locked_until = IF(failed_login_count >= ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? MINUTE), locked_until),
-           failed_login_count = IF(failed_login_count >= ?, 0, failed_login_count)
-         WHERE id = ?`,
-        [max, minutes, max, userId],
-      );
       const [after] = await ctx.pool.query<RowDataPacket[]>('SELECT locked_until FROM users WHERE id = ?', [userId]);
       const nowLocked = !!after[0]?.locked_until && (after[0].locked_until as Date).getTime() > Date.now();
       await recordLogin(ctx, req, { userId, identifier: ident, success: false, reason: nowLocked ? 'BAD_PASSWORD_LOCKED' : 'BAD_PASSWORD', clientType: body.clientType });
@@ -111,7 +143,7 @@ export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: S
 
     if (u.status !== 'ACTIVE') {
       await recordLogin(ctx, req, { userId, identifier: ident, success: false, reason: `STATUS_${u.status}`, clientType: body.clientType });
-      throw new HttpError(403, 'ACCOUNT_INACTIVE', 'Account is not active. Contact an administrator.');
+      throw INVALID_CREDENTIALS(); // the same answer as a wrong password: no password oracle
     }
 
     const newHash = needsRehash(u.password_hash as string) ? await hashPassword(body.password) : null;
@@ -137,7 +169,7 @@ export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     });
   });
 
-  r.post('/refresh', 'public', limiter, async (req, res) => {
+  r.post('/refresh', 'public', tokenRoutesPerIp, perToken('refreshToken'), async (req, res) => {
     const body = RefreshBody.parse(req.body);
     const result = await sessions.rotate(body.refreshToken, meta(req, body.clientType));
     if (!result.ok) {
@@ -195,7 +227,7 @@ export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: S
     res.json(paged(rows, Number(count[0]!.n), page, pageSize));
   });
 
-  r.post('/change-password', { user: true, allowPendingPasswordChange: true }, limiter, async (req, res) => {
+  r.post('/change-password', { user: true, allowPendingPasswordChange: true }, perUser, async (req, res) => {
     const auth = requireAuth(req);
     const body = ChangePasswordBody.parse(req.body);
     const [rows] = await ctx.pool.query<RowDataPacket[]>('SELECT password_hash FROM users WHERE id = ?', [auth.userId]);
@@ -212,15 +244,70 @@ export function registerAuthRoutes(r: SecureRouter, ctx: AppContext, sessions: S
         'UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = UTC_TIMESTAMP(3) WHERE id = ?',
         [hash, auth.userId],
       );
-      // Other devices must sign in again; this session continues.
+      // Other devices must sign in again; this session continues. Outstanding reset links die too.
       await sessions.revokeAllForUser(conn, auth.userId, 'PASSWORD_CHANGED', auth.familyId);
+      await voidPasswordTokens(conn, auth.userId);
       await writeAudit(conn, { actorUserId: auth.userId, action: 'auth.change_password', req });
     });
     res.status(204).end();
   });
 
-  // Completes an administrator-issued reset link or an invitation.
-  r.post('/password-reset', 'public', limiter, async (req, res) => {
+  /**
+   * Self-service "forgot password". Always the same answer, sent before any email work, so
+   * neither the reply nor its timing tells whether an account exists. For an active account
+   * with a password, a reset link (24 h, single use, replaces older links) is emailed to the
+   * account's own address. The token travels in the URL fragment, which browsers never send
+   * to a server or proxy.
+   */
+  r.post('/forgot-password', 'public', loginPerIp, loginPerAccount, async (req, res) => {
+    const { identifier } = ForgotBody.parse(req.body);
+    res.status(202).json({ ok: true });
+    void sendResetLink(identifier.toLowerCase(), req).catch((err) => ctx.logger.error({ err, source: 'auth' }, 'Could not send a password reset email'));
+  });
+
+  async function sendResetLink(ident: string, req: Request): Promise<void> {
+    const [rows] = await ctx.pool.query<RowDataPacket[]>(
+      `SELECT id, email, full_name FROM users
+       WHERE (username = ? OR email = ?) AND deleted_at IS NULL AND status = 'ACTIVE' AND password_hash IS NOT NULL LIMIT 1`,
+      [ident, ident],
+    );
+    const u = rows[0];
+    if (!u) return;
+    if (!ctx.env.APP_PUBLIC_URL) {
+      ctx.logger.warn({ source: 'auth' }, 'Password reset requested, but APP_PUBLIC_URL is not set: no email sent');
+      return;
+    }
+    // Sent from the monthly report sender, or else the first connected mailbox.
+    const [mb] = await ctx.pool.query<RowDataPacket[]>(
+      `SELECT m.id FROM mailboxes m LEFT JOIN report_schedules s ON s.sender_mailbox_id = m.id
+       WHERE m.provider = 'GRAPH' AND m.client_secret_enc IS NOT NULL ORDER BY s.id IS NULL, m.id LIMIT 1`,
+    );
+    if (!mb[0]) {
+      ctx.logger.warn({ source: 'auth' }, 'Password reset requested, but no connected mailbox can send it');
+      return;
+    }
+    const link = await withTransaction(ctx.pool, (conn) => issuePasswordToken(conn, Number(u.id), 'RESET', null));
+    const mailbox = await loadMailbox(ctx.pool, Number(mb[0].id));
+    await ctx.graph.sendMail(credentialsOf(mailbox, ctx.secrets), mailbox.email_address, {
+      to: [String(u.email)],
+      subject: 'Reset your NexTicket password',
+      text: [
+        `Hello ${u.full_name},`,
+        '',
+        'Someone asked to reset the password of your NexTicket account. To choose a new password, open this link within 24 hours:',
+        '',
+        `${ctx.env.APP_PUBLIC_URL}/reset-password#token=${link.token}`,
+        '',
+        'The link works once. If you did not ask for this, ignore this email: your password stays the same.',
+        '',
+        'IT Support',
+      ].join('\n'),
+    });
+    await writeAudit(ctx.pool, { actorUserId: null, action: 'auth.password_reset_requested', entityType: 'user', entityId: Number(u.id), req }, ctx.logger);
+  }
+
+  // Completes a reset link (self-service or administrator-issued) or an invitation.
+  r.post('/password-reset', 'public', tokenRoutesPerIp, perToken('token'), async (req, res) => {
     const body = ResetBody.parse(req.body);
     const done = await withTransaction(ctx.pool, async (conn) => {
       const tok = await consumePasswordToken(conn, body.token);

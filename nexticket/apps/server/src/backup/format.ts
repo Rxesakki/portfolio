@@ -4,6 +4,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { StringDecoder } from 'node:string_decoder';
 import { createGunzip, createGzip } from 'node:zlib';
 
 /**
@@ -35,7 +36,7 @@ export type BackupLine =
   | { type: 'rows'; table: string; rows: Cell[][] }
   | { type: 'file'; key: string; size: number; sha256: string }
   | { type: 'chunk'; data: string }
-  | { type: 'end'; tables: Record<string, number>; files: number; fileBytes: number };
+  | { type: 'end'; tables: Record<string, number>; files: number; fileBytes: number; hashes?: Record<string, string> };
 
 function deriveKey(master: Buffer, salt: Buffer): Buffer {
   return Buffer.from(hkdfSync('sha256', master, salt, 'nexticket-backup-v1', 32));
@@ -133,9 +134,11 @@ export async function readBackup(filePath: string, masterKey: Buffer, onLine: (l
   decipher.setAuthTag(tag);
 
   let pending = '';
+  // Decompressed chunks can end in the middle of a multi-byte character: decode as a stream.
+  const decoder = new StringDecoder('utf8');
   const lines = new Writable({
     write(chunk: Buffer, _enc, cb) {
-      pending += chunk.toString('utf8');
+      pending += decoder.write(chunk);
       const parts = pending.split('\n');
       pending = parts.pop()!;
       (async () => {
@@ -143,6 +146,7 @@ export async function readBackup(filePath: string, masterKey: Buffer, onLine: (l
       })().then(() => cb(), cb);
     },
     final(cb) {
+      pending += decoder.end();
       (async () => {
         if (pending) await onLine(JSON.parse(pending) as BackupLine);
       })().then(() => cb(), cb);

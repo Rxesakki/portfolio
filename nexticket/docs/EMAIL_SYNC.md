@@ -97,6 +97,22 @@ earlier message (from, to or cc), or support staff. Anyone else gets a new ticke
 the ticket they referred to (`unverifiedThreadTicketId`), so quoting a ticket number can't put text
 into someone else's ticket.
 
+**Sender authentication (Phase 11).** The From address is chosen by whoever sends the mail, so it
+only counts when the receiving Exchange vouched for it:
+- `X-MS-Exchange-Organization-AuthAs: Internal` for mail from inside the organisation;
+- `Authentication-Results` with `dmarc=pass` for the From domain, or `compauth=pass`, for mail
+  from outside.
+
+Exchange removes `X-MS-Exchange-Organization-*` headers from incoming mail, so they can't be forged
+from outside.
+
+An unauthenticated sender is never treated as staff, as a participant of an existing ticket, or as
+a user account. Their mail becomes a new ticket (with the reference noted above). Its message is
+marked **Sender not verified** in the conversation, and the history records `senderVerified: false`.
+
+If a tenant's mail flow does not add these headers (unusual for Exchange Online), set
+`email.require_verified_sender` to `false`. Check this during the first real-tenant test.
+
 A matched reply is added as a message. Only its new text is stored: Graph's `uniqueBody` is used,
 or the quoted history is removed by recognising "On … wrote:", "-----Original Message-----" and
 "From:/Sent:" blocks. Then:

@@ -376,7 +376,7 @@ export function registerTicketMailRoutes(r: SecureRouter, ctx: AppContext): void
     const staff = isStaffViewer(auth);
     const [rows] = await ctx.pool.query<RowDataPacket[]>(
       `SELECT * FROM ticket_messages WHERE id = ? AND ticket_id = ?
-       ${staff ? '' : "AND (direction = 'INBOUND' OR send_status = 'SENT')"}`,
+       ${staff ? '' : "AND (direction = 'INBOUND' OR (send_status = 'SENT' AND message_type <> 'FORWARD'))"}`,
       [parseId(req.params.messageId), id],
     );
     const m = rows[0];

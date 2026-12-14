@@ -26,19 +26,27 @@ export interface IssuedSession {
  * Access tokens carry the family id, so revoking a family also stops its access tokens.
  */
 export class SessionService {
-  constructor(private readonly pool: Pool, private readonly ttlDays: number) {}
+  constructor(private readonly pool: Pool, private readonly ttlDays: number, private readonly maxAgeDays = 30) {}
 
-  private expiry(now = new Date()): Date {
-    return new Date(now.getTime() + this.ttlDays * 86_400_000);
+  /** Sliding expiry, capped at the family's absolute lifetime. */
+  private expiry(familyStartedAt: Date, now = new Date()): Date {
+    return new Date(Math.min(now.getTime() + this.ttlDays * 86_400_000, familyStartedAt.getTime() + this.maxAgeDays * 86_400_000));
   }
 
-  async create(db: Pool | PoolConnection, userId: number, meta: ClientMeta, familyId: string = randomUUID()): Promise<IssuedSession & { sessionId: number }> {
+  async create(
+    db: Pool | PoolConnection,
+    userId: number,
+    meta: ClientMeta,
+    familyId: string = randomUUID(),
+    familyStartedAt: Date = new Date(),
+  ): Promise<IssuedSession & { sessionId: number }> {
     const refreshToken = generateOpaqueToken();
-    const expiresAt = this.expiry();
+    const expiresAt = this.expiry(familyStartedAt);
     const [res] = await db.query<ResultSetHeader>('INSERT INTO user_sessions SET ?', [
       {
         user_id: userId,
         family_id: familyId,
+        family_started_at: familyStartedAt,
         refresh_token_hash: hashToken(refreshToken),
         client_type: meta.clientType,
         ip_address: meta.ip?.slice(0, 45) ?? null,
@@ -59,7 +67,7 @@ export class SessionService {
     const tokenHash = hashToken(refreshToken);
     return withTransaction(this.pool, async (conn) => {
       const [rows] = await conn.query<RowDataPacket[]>(
-        `SELECT s.id, s.user_id, s.family_id, s.expires_at, s.revoked_at, s.revoked_reason,
+        `SELECT s.id, s.user_id, s.family_id, s.family_started_at, s.expires_at, s.revoked_at, s.revoked_reason,
                 u.status, u.deleted_at
          FROM user_sessions s JOIN users u ON u.id = s.user_id
          WHERE s.refresh_token_hash = ? FOR UPDATE`,
@@ -76,11 +84,16 @@ export class SessionService {
         return { ok: false, reason: 'INVALID', userId } as const;
       }
       if ((s.expires_at as Date).getTime() <= Date.now()) return { ok: false, reason: 'EXPIRED', userId } as const;
+      const startedAt = s.family_started_at as Date;
+      if (startedAt.getTime() + this.maxAgeDays * 86_400_000 <= Date.now()) {
+        await this.revokeFamily(conn, s.family_id as string, 'MAX_AGE');
+        return { ok: false, reason: 'EXPIRED', userId } as const;
+      }
       if (s.status !== 'ACTIVE' || s.deleted_at) {
         await this.revokeFamily(conn, s.family_id as string, 'USER_INACTIVE');
         return { ok: false, reason: 'USER_INACTIVE', userId } as const;
       }
-      const next = await this.create(conn, userId, meta, s.family_id as string);
+      const next = await this.create(conn, userId, meta, s.family_id as string, startedAt);
       await conn.query(
         `UPDATE user_sessions SET revoked_at = UTC_TIMESTAMP(3), revoked_reason = 'ROTATED',
                 replaced_by_id = ?, last_used_at = UTC_TIMESTAMP(3) WHERE id = ?`,

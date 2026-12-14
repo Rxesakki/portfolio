@@ -48,10 +48,16 @@ const EnvSchema = z.object({
   NEXTICKET_SETUP_TOKEN: z.string().min(24, 'use at least 24 random characters').optional(),
   /** Login attempts allowed per client IP + identifier per minute (account lockout applies too). */
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(10),
+  /** All sign-in attempts from one client IP per minute, whatever the account (office NATs share an IP). */
+  LOGIN_RATE_LIMIT_PER_IP_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(60),
+  /** Absolute session lifetime: a refreshed session still ends this many days after sign-in. */
+  SESSION_MAX_AGE_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 
   /** Microsoft Graph endpoints. Override only for national clouds (e.g. graph.microsoft.us). */
   GRAPH_API_URL: z.url().default('https://graph.microsoft.com/v1.0').transform((u) => u.replace(/\/+$/, '')),
   GRAPH_LOGIN_URL: z.url().default('https://login.microsoftonline.com').transform((u) => u.replace(/\/+$/, '')),
+  /** Address users open NexTicket at (e.g. https://desk.example.com), for links in emails such as password resets. */
+  APP_PUBLIC_URL: z.url().optional().transform((u) => u?.replace(/\/+$/, '')),
 
   STORAGE_DIR: z.string().default('./storage'),
   BACKUP_DIR: z.string().default('./backups'),
@@ -59,6 +65,9 @@ const EnvSchema = z.object({
   WORKERS_ENABLED: bool.default(true),
 }).superRefine((env, ctx) => {
   if (env.NODE_ENV === 'production') {
+    if (env.APP_PUBLIC_URL && !env.APP_PUBLIC_URL.startsWith('https://')) {
+      ctx.addIssue({ code: 'custom', path: ['APP_PUBLIC_URL'], message: 'must use https in production' });
+    }
     for (const key of ['GRAPH_API_URL', 'GRAPH_LOGIN_URL'] as const) {
       if (!env[key].startsWith('https://')) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'must use https in production' });

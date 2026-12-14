@@ -27,13 +27,13 @@ async function setupCompleted(ctx: AppContext): Promise<boolean> {
 
 /**
  * First-time setup: creates the initial, protected Super Admin exactly once. After that the
- * endpoint answers 404 as if it didn't exist. Guarded by NEXTICKET_SETUP_TOKEN when configured
+ * endpoint answers 404 as if it didn't exist. Always guarded by NEXTICKET_SETUP_TOKEN
  * (mandatory in production) and serialised with a row lock so two racing requests can't both win.
  */
 export function registerSetupRoutes(r: SecureRouter, ctx: AppContext): void {
   r.get('/status', 'public', async (_req, res) => {
     const done = await setupCompleted(ctx);
-    res.json({ setupRequired: !done, setupTokenRequired: !done && !!ctx.env.NEXTICKET_SETUP_TOKEN });
+    res.json({ setupRequired: !done, setupTokenRequired: !done });
   });
 
   r.post('/', 'public', async (req, res) => {
@@ -41,7 +41,9 @@ export function registerSetupRoutes(r: SecureRouter, ctx: AppContext): void {
     const body = SetupBody.parse(req.body);
 
     const expected = ctx.env.NEXTICKET_SETUP_TOKEN;
-    if (expected && !(body.setupToken && constantTimeEquals(body.setupToken, expected))) {
+    // Always required: without it, whoever reaches a fresh server first could claim it.
+    if (!expected) throw new HttpError(403, 'SETUP_TOKEN_NOT_CONFIGURED', 'Set NEXTICKET_SETUP_TOKEN on the server, then create the first Super Admin');
+    if (!(body.setupToken && constantTimeEquals(body.setupToken, expected))) {
       await writeAudit(ctx.pool, { actorUserId: null, action: 'setup.rejected', outcome: 'DENIED', req }, ctx.logger);
       throw new HttpError(403, 'SETUP_TOKEN_INVALID', 'Setup token is missing or incorrect');
     }

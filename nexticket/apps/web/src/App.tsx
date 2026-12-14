@@ -5,7 +5,7 @@ import { useAuth } from './lib/auth';
 import { AppLayout } from './components/layout';
 import { EmptyState, Spinner } from './components/ui';
 import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ChangePasswordPage, LoginPage, SetupPage } from './pages/auth';
+import { ChangePasswordPage, ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupPage } from './pages/auth';
 import { DashboardPage } from './pages/DashboardPage';
 import { TicketDetailPage } from './pages/TicketDetailPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -58,7 +58,15 @@ function NotFound() {
 }
 
 const router = createBrowserRouter([
-  { element: <SignedOutOnly />, children: [{ path: '/login', element: <LoginPage /> }, { path: '/setup', element: <SetupPage /> }] },
+  {
+    element: <SignedOutOnly />,
+    children: [
+      { path: '/login', element: <LoginPage /> },
+      { path: '/setup', element: <SetupPage /> },
+      { path: '/forgot-password', element: <ForgotPasswordPage /> },
+      { path: '/reset-password', element: <ResetPasswordPage /> },
+    ],
+  },
   { element: <PendingPasswordOnly />, children: [{ path: '/change-password', element: <ChangePasswordPage /> }] },
   {
     element: <RequireUser />,

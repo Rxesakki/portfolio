@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, unlink } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Logger } from 'pino';
@@ -36,8 +37,11 @@ export interface VerifyResult {
   valid: boolean;
   problems: string[];
   header: Extract<BackupLine, { type: 'header' }> | null;
-  contents: { tables: Record<string, number>; files: number; fileBytes: number } | null;
+  contents: { tables: Record<string, number>; files: number; fileBytes: number; hashes?: Record<string, string> } | null;
 }
+
+/** SHA-256 over a table's rows as serialised, so verification checks content as well as counts. */
+const rowHasher = () => createHash('sha256');
 
 export interface RestoreResult {
   tables: number;
@@ -179,6 +183,7 @@ export class BackupService {
   private async dump(writer: ReturnType<typeof createBackupWriter>, includeAttachments: boolean, at: Date) {
     const conn = await this.pool.getConnection();
     const tables: Record<string, number> = {};
+    const hashes: Record<string, string> = {};
     let schemaVersion = 0;
     try {
       await conn.query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -209,8 +214,10 @@ export class BackupService {
           .query({ sql: `SELECT ${columns.map(q).join(', ')} FROM ${q(name)}`, rowsAsArray: true, typeCast: rawCellFor(binary) as never })
           .stream();
         let batch: Cell[][] = [];
+        const h = rowHasher();
         for await (const row of stream) {
           batch.push(row);
+          h.update(JSON.stringify(row)).update('\n');
           tables[name]++;
           if (batch.length >= ROW_BATCH) {
             await writer.write({ type: 'rows', table: name, rows: batch });
@@ -218,6 +225,7 @@ export class BackupService {
           }
         }
         if (batch.length) await writer.write({ type: 'rows', table: name, rows: batch });
+        hashes[name] = h.digest('hex');
       }
       await conn.query('COMMIT');
     } finally {
@@ -240,7 +248,7 @@ export class BackupService {
       }
     }
     const contents = { tables, files, fileBytes };
-    await writer.write({ type: 'end', ...contents });
+    await writer.write({ type: 'end', ...contents, hashes });
     return { contents, schemaVersion };
   }
 
@@ -282,7 +290,7 @@ export class BackupService {
    * authenticates with this server's key, every line parses, and the row counts, file sizes
    * and file checksums match the trailer.
    */
-  async verify(ref: number | string): Promise<VerifyResult> {
+  async verify(ref: number | string, opts: { file?: string } = {}): Promise<VerifyResult> {
     const problems: string[] = [];
     let header: VerifyResult['header'] = null;
     let trailer: VerifyResult['contents'] = null;
@@ -293,8 +301,10 @@ export class BackupService {
       return { valid: false, problems: [message(err)], header, contents: null };
     }
     try {
-      if (located.sha256 && (await fileSha256(located.file)) !== located.sha256) problems.push('The file is not the one that was written (checksum differs)');
+      const source = opts.file ?? located.file;
+      if (located.sha256 && (await fileSha256(source)) !== located.sha256) problems.push('The file is not the one that was written (checksum differs)');
       const counted: Record<string, number> = {};
+      const contentHash: Record<string, ReturnType<typeof createHash>> = {};
       let file: { key: string; size: number; sha256: string; seen: number; hash: ReturnType<typeof createHash> } | null = null;
       let files = 0;
       let fileBytes = 0;
@@ -303,7 +313,7 @@ export class BackupService {
         if (file.seen !== file.size || file.hash.digest('hex') !== file.sha256) problems.push(`File ${file.key} is incomplete or damaged`);
         file = null;
       };
-      await readBackup(located.file, this.masterKey, (line) => {
+      await readBackup(source, this.masterKey, (line) => {
         if (line.type !== 'chunk') closeFile();
         switch (line.type) {
           case 'header':
@@ -311,9 +321,11 @@ export class BackupService {
             break;
           case 'table':
             counted[line.name] = 0;
+            contentHash[line.name] = rowHasher();
             break;
           case 'rows':
             counted[line.table] = (counted[line.table] ?? 0) + line.rows.length;
+            for (const r of line.rows) (contentHash[line.table] ??= rowHasher()).update(JSON.stringify(r)).update('\n');
             break;
           case 'file':
             file = { ...line, seen: 0, hash: createHash('sha256') };
@@ -328,7 +340,7 @@ export class BackupService {
             break;
           }
           case 'end':
-            trailer = { tables: line.tables, files: line.files, fileBytes: line.fileBytes };
+            trailer = { tables: line.tables, files: line.files, fileBytes: line.fileBytes, hashes: line.hashes };
             break;
         }
       });
@@ -338,6 +350,10 @@ export class BackupService {
       else {
         const t = trailer as NonNullable<VerifyResult['contents']>;
         for (const [name, n] of Object.entries(t.tables)) if (counted[name] !== n) problems.push(`Table ${name}: ${counted[name] ?? 0} rows read, ${n} expected`);
+        for (const [name, expected] of Object.entries(t.hashes ?? {})) {
+          // A count mismatch is already reported; the content check is for same-size changes.
+          if (counted[name] === t.tables[name] && contentHash[name]?.digest('hex') !== expected) problems.push(`Table ${name}: contents differ from when the backup was written`);
+        }
         if (t.files !== files || t.fileBytes !== fileBytes) problems.push(`Files: ${files} read, ${t.files} expected`);
       }
     } catch (err) {
@@ -435,8 +451,24 @@ export class BackupService {
     const database = String(dbRow[0]!.db);
     if (opts.confirmDatabase !== database) throw new Error(`Confirmation does not match: type the database name "${database}" to restore into it`);
 
+    // Work from a private copy: the bytes that are verified are exactly the bytes restored,
+    // even if someone changes the file in the backup folder meanwhile.
+    const located = await this.locate(ref);
+    const work = await mkdtemp(path.join(os.tmpdir(), 'nexticket-restore-'));
+    const copy = path.join(work, 'backup.ntbk');
+    try {
+      await copyFile(located.file, copy);
+      await chmod(copy, 0o600);
+      return await this.restoreCopy(ref, copy, path.basename(located.file), opts);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+
+  private async restoreCopy(ref: number | string, file: string, fileName: string, opts: { userId?: number | null; safetyBackup?: boolean; log?: (m: string) => void }): Promise<RestoreResult> {
+    const log = opts.log ?? (() => {});
     log('Verifying the backup…');
-    const check = await this.verify(ref);
+    const check = await this.verify(ref, { file });
     if (!check.valid) throw new Error(`The backup failed verification, nothing was changed: ${check.problems.join('; ')}`);
     const current = await this.schemaVersion();
     if (check.header!.schemaVersion !== current) {
@@ -445,8 +477,6 @@ export class BackupService {
           'Restore it with the NexTicket version that made it, then upgrade. Nothing was changed.',
       );
     }
-    const { file } = await this.locate(ref);
-
     let safetyBackupId: number | null = null;
     if (opts.safetyBackup !== false) {
       log('Taking a safety backup of the current data…');
@@ -534,9 +564,9 @@ export class BackupService {
     const userId = opts.userId ?? null;
     await writeAudit(this.pool, {
       actorUserId: userId && (await this.userExists(userId)) ? userId : null, action: 'backup.restored', entityType: 'backup',
-      entityId: typeof ref === 'number' ? ref : null, details: { file: path.basename(file), createdAt: check.header!.createdAt, ...result },
+      entityId: typeof ref === 'number' ? ref : null, details: { file: fileName, createdAt: check.header!.createdAt, ...result },
     });
-    this.logger.warn({ source: 'backup', file: path.basename(file), ...result }, 'Database restored from backup');
+    this.logger.warn({ source: 'backup', file: fileName, ...result }, 'Database restored from backup');
     return result;
   }
 

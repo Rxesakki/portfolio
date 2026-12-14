@@ -6,6 +6,11 @@ export type PasswordTokenPurpose = 'RESET' | 'INVITE';
 export const TOKEN_TTL_HOURS: Record<PasswordTokenPurpose, number> = { RESET: 24, INVITE: 24 * 7 };
 
 /** Issues a single-use token (only its hash is stored) and voids the user's earlier unused ones. */
+/** Voids every unused reset or invitation link of a user (e.g. after they change their password). */
+export async function voidPasswordTokens(conn: Pick<PoolConnection, 'query'>, userId: number): Promise<void> {
+  await conn.query('UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND used_at IS NULL', [userId]);
+}
+
 export async function issuePasswordToken(
   conn: PoolConnection,
   userId: number,
