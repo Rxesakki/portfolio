@@ -136,7 +136,10 @@ export async function buildReportData(pool: Pool, scope: ReportScope, auth: Auth
   const received = tickets.filter((t) => t.received);
   const pending = tickets.filter((t) => t.statusAtEnd !== 'COMPLETED');
   const completed = tickets.filter((t) => t.completedInPeriodAt);
-  const overdue = pending.filter((t) => t.resolutionDueAt && t.resolutionDueAt < range.to);
+  // Overdue as of the end of the period, or as of now for a period still in progress
+  // (a ticket due later this month is not overdue yet).
+  const asOf = range.to.getTime() < now.getTime() ? range.to : now;
+  const overdue = pending.filter((t) => t.resolutionDueAt && t.resolutionDueAt < asOf);
   const byStatusAtEnd = (s: TicketStatus[]) => pending.filter((t) => s.includes(t.statusAtEnd));
 
   // Previous calendar month (monthly reports) for comparison.

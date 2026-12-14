@@ -363,3 +363,21 @@ describe('analytics export', () => {
     expect((await as(admin).get('/api/analytics/export?format=pdf&range=custom&from=2026-01-01%22x&to=2026-03-01')).status).toBe(400);
   });
 });
+
+describe('a month still in progress', () => {
+  it('counts as overdue only tickets already past their due time, not ones due later this month', async () => {
+    const { buildReportData, monthRange } = await import('../src/reports/data.js');
+    const period = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date());
+    const res = await as(eng).post('/api/tickets', { title: 'Due later this month', requester: { userId: alice.id }, priority: 'LOW' });
+    const id = res.body.id as number;
+    // Due in an hour: not overdue yet, even though that is before the end of the month.
+    await pool.query('UPDATE ticket_sla SET resolution_due_at = UTC_TIMESTAMP(3) + INTERVAL 1 HOUR WHERE ticket_id = ?', [id]);
+    const report = () => buildReportData(pool, { kind: 'monthly', period, range: monthRange(period) });
+    const before = (await report()).summary.overdueAtEnd;
+    await pool.query('UPDATE ticket_sla SET resolution_due_at = UTC_TIMESTAMP(3) - INTERVAL 1 HOUR WHERE ticket_id = ?', [id]);
+    expect((await report()).summary.overdueAtEnd).toBe(before + 1);
+    await pool.query('DELETE FROM ticket_history WHERE ticket_id = ?', [id]);
+    await pool.query('DELETE FROM ticket_sla WHERE ticket_id = ?', [id]);
+    await pool.query('DELETE FROM tickets WHERE id = ?', [id]);
+  });
+});

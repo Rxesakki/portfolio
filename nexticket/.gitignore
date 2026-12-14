@@ -19,3 +19,9 @@ coverage/
 
 # The Windows app icon and installer resources are sources, not build output.
 !/apps/desktop/build/
+
+# This PC's development settings and demo state (passwords, certificates): never committed.
+/.local/
+# Generated outputs (installer copies, test results, demo reports, screenshots); only the guide is kept.
+/artifacts/*
+!/artifacts/README.md

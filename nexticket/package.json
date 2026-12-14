@@ -22,7 +22,15 @@
     "dev:server": "npm run build:shared && npm run dev -w @nexticket/server",
     "db:test:up": "docker compose -f deploy/docker-compose.test.yml up -d --wait",
     "db:test:down": "docker compose -f deploy/docker-compose.test.yml down -v",
-    "dev:web": "npm run build:shared && npm run dev -w @nexticket/web"
+    "dev:web": "npm run build:shared && npm run dev -w @nexticket/web",
+    "setup:db": "node tools/dev-db/setup.mjs",
+    "test:all": "node tools/run-tests.mjs",
+    "demo": "node tools/demo/start.mjs",
+    "demo:email": "node tools/demo/send-email.mjs",
+    "demo:stop": "node tools/demo/stop.mjs",
+    "demo:screenshots": "node tools/demo/screenshots.mjs",
+    "artifacts": "node tools/collect-artifacts.mjs",
+    "admin": "node tools/admin.mjs"
   },
   "devDependencies": {
     "typescript": "^7.0.2"

@@ -1,7 +1,7 @@
 # NexTicket — Development Status
 
 **Last updated:** 2026-12-14
-**Current phase:** All 12 phases complete ✅. Ready for the owner to deploy on the server fleet. Still open: the real Microsoft 365 tenant test (needs an Azure app registration), code signing for the Windows installer, and the installation check on a test PC.
+**Current phase:** All 12 phases complete ✅. The demo, the developer tools and the A–Z guide ([docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)) are ready. Ready for the owner to deploy on the server fleet. Still open: the real Microsoft 365 tenant test (needs an Azure app registration), code signing for the Windows installer, and the installation check on a test PC.
 
 ## Phase tracker
 
@@ -213,6 +213,56 @@ See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
 - Update-ready (`electron-updater` from the server's `/desktop/`); a smoke-test mode.
 - The web app uses the desktop bridge when present: the sign-in is kept and the client type is DESKTOP.
 
+## After Phase 12: demo, tools and the A–Z guide (2026-12-14)
+
+**Guides:**
+- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): every step from this PC to production, A–Z, with the expected output of each.
+- [docs/DEMO.md](docs/DEMO.md): a 15-minute demo script with 19 screenshots (`docs/images/demo`).
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+- `README.md` is now the entry point: commands, project map, document index.
+
+**Tools** (`tools/`, run as npm scripts from the `nexticket` folder):
+
+| Command | What it does |
+|---|---|
+| `setup:db` | Test MySQL in WSL. Settings go to `.local/dev.env` (git-ignored), not the temporary folder used before |
+| `test:all` | Every suite. Results go to `artifacts/test-results` |
+| `demo` | A one-command demo. Details below |
+| `demo:email`, `demo:screenshots`, `demo:stop` | Send a live email to the demo mailbox, screenshot the main screens, stop a demo left running |
+| `artifacts` | Gathers the Windows installer, the demo's PDF/Excel reports, and a server release package (`git archive` of the committed project) |
+| `admin` | Super Admin command line for departments, users (invitation links), unlock, reset links and mailboxes, until those screens exist (item 20 below). The password and the client secret are typed hidden and never stored |
+
+What `npm run demo` sets up:
+- its own database (`nexticket_test_demo`);
+- the real API with all workers;
+- a simulated Microsoft 365 mailbox, which reuses the test suite's fake Graph server;
+- sample people, 12 tickets spread over past weeks, emails, November's report and a backup.
+
+**Generated outputs:**
+- generated files go to `artifacts/` (git-ignored, explained in `artifacts/README.md`);
+- this PC's secrets go to `.local/` (git-ignored);
+- only the demo screenshots used by the docs are committed.
+
+**Verified:**
+- **Demo, end to end:**
+  - the demo started from scratch;
+  - a live email became TKT-2026-000012 (Network, Divya);
+  - a reply was reviewed and sent, and appeared in the simulated mailbox's sent items;
+  - reports and analytics were exported;
+  - all 19 screenshots were checked.
+- **`npm run admin` against the demo:**
+  - listed departments, users and mailboxes;
+  - added a department and an invited user; the invitation link was completed in the browser (the password rule refused one containing the username, then "Password set"), and the user became ACTIVE;
+  - unlocked an account locked by 6 wrong passwords;
+  - issued a reset link;
+  - replaced the mailbox secret: a wrong secret gave "the client secret is wrong or expired", and the right one gave "Connection test: OK";
+  - unknown departments and users are refused with a clear message.
+
+**Bug found while preparing the demo (fixed):**
+- The monthly report counted a ticket as "Overdue at month end" when it was due *later* in a month still in progress.
+- Overdue is now measured at the end of the period, or at the current time for the current month.
+- A new test, `reports.test.ts` › "a month still in progress", covers it.
+
 ## Test results (2026-12-14, MySQL 8.0.46 in WSL over verified TLS)
 
 | Suite | Result | Covers |
@@ -221,7 +271,7 @@ See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
 | `apps/server` unit, schema, auth, tickets, email, email-tickets, ticket-mail, analytics | ✅ 234/234 | as Phase 7 (auth's 401 sweep now also covers the 10 SLA and notification routes) |
 | `apps/server` `test/sla-math.test.ts` | ✅ 11/11 | IST conversion; adding business minutes within a day, overnight, over weekends and holidays, from a Saturday night, zero minutes; counting between instants; lunch-break windows; a DST zone (London, March); no working time gives no due date; SLA: open within target, late first response, on-target completion is not a breach, pause while waiting (and with pausing off), projected due while paused, reopen resumes and can breach, running periods from history |
 | `apps/server` `test/sla-notifications.test.ts` | ✅ 18/18 | targets from the policy and IST business-hours due times; staff see SLA and requesters don't; policy edits only affect new tickets; priority change re-targets; pause and the pause setting; holiday and hours changes move due times; configuration validation, admin-only access and audit; no SLA without an active policy; approaching then breached alerts, once each, to the right people; overdue filter and dashboard; completed tickets' results kept and skipped afterwards; each notification type to the right recipients and never to the actor (including an engineer raising or picking up a ticket); a requester's own reply doesn't notify them; exactly-once on rerun and cursor replay; writing the same notification twice is a no-op; waiting for history to settle; deactivated users skipped; own-only notification API with read and read-all |
-| `apps/server` `test/reports.test.ts` | ✅ 16/16 | next run time in IST (including month and day edges), previous month by the IST calendar, placeholders and file names, PDF text without a Unicode font; a November report from fixed 2025 records: received/completed/open/in progress/waiting/pending at month end (a ticket completed in December is still open in November, October backlog included, October ticket completed in November counted); PDF header and file names; the 10 Excel sheets and their rows; a `=HYPERLINK(...)` subject stays text; IST times in Excel; files stored outside the database; previous-month preview; future and invalid months refused; concurrent generation refused; report permissions; schedule validation and saving (receivers de-duplicated, next run on the 1st at 09:00 IST); test email; two servers ticking at once generate and send one report with both files, the right subject, message and Cc, then move to next month and never repeat; a failed send is logged, notified and retried after the wait, not before; retries stop at 3 and an admin can resend; files over 3 MB are not sent and the reason is logged; history shows sender, receivers and statuses; PDF-only schedules; analytics export as Excel and PDF with requester data only for admins |
+| `apps/server` `test/reports.test.ts` | ✅ 17/17 | overdue at month end for a month still in progress (tickets due later this month are not overdue); next run time in IST (including month and day edges), previous month by the IST calendar, placeholders and file names, PDF text without a Unicode font; a November report from fixed 2025 records: received/completed/open/in progress/waiting/pending at month end (a ticket completed in December is still open in November, October backlog included, October ticket completed in November counted); PDF header and file names; the 10 Excel sheets and their rows; a `=HYPERLINK(...)` subject stays text; IST times in Excel; files stored outside the database; previous-month preview; future and invalid months refused; concurrent generation refused; report permissions; schedule validation and saving (receivers de-duplicated, next run on the 1st at 09:00 IST); test email; two servers ticking at once generate and send one report with both files, the right subject, message and Cc, then move to next month and never repeat; a failed send is logged, notified and retried after the wait, not before; retries stop at 3 and an admin can resend; files over 3 MB are not sent and the reason is logged; history shows sender, receivers and statuses; PDF-only schedules; analytics export as Excel and PDF with requester data only for admins |
 | `apps/server` `test/system-backup.test.ts` | ✅ 26/26 | threshold rules (workers, disk, backups, mailboxes); credential scrubbing (bearer, JWT, `client_secret=`, URL passwords, sensitive field names) and storage through the real logger; logs API filters and access; heartbeats (success, failures, recovery, shutdown release of the process's own workers only); the eight health checks, workers failed until they run, stuck replies, no secret in the response, access; failure alerts once and again only after recovery; log retention; backup in the background, encrypted (no readable text), verified, complete; one at a time; verification catches a changed byte, an outside copy, another key, wrong row counts and a cut-short archive; restore refuses a wrong confirmation and another database version; restore returns every table to an exact snapshot (timestamps, binary secrets, JSON, generated columns, Unicode), brings back a deleted file, keeps history, takes a valid safety backup; the safety backup goes back again; daily schedule once a day, retry after 30 min and not before, off, notifications; retention keeps the newest verified; interrupted runs; settings validation, audit, access |
 | `apps/server` `test/access-matrix.test.ts` | ✅ 12/12 | every route as every role (403 before any input is read); no 5xx for hostile input on any route, for any role or without a token; malformed JSON; reviewed rule inventory; the Normal User route list |
 | `apps/server` `test/auth-hardening.test.ts` | ✅ 13/13 | concurrent guesses limited to the allowed tries whatever the spelling; lock expiry; one answer for unknown, wrong, locked and inactive; rate limits ignore case and spaces; refresh limited per session (four people behind one IP); reset links voided by a password change; absolute session lifetime; Super Admin accounts safe from delegated user admins; no self role change; delegation still works for ordinary accounts; forgot password (emailed single-use link, sessions signed out, same answer for every account, newer link replaces older) |
@@ -239,10 +289,11 @@ See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
 | In the browser (Phase 9) | ✅ | API with workers on and the simulated Microsoft 365 server, scratch database seeded through the API: saved the schedule (sender, two To, one Cc) and saw the next run; sent a test email; generated November 2026 with email: the simulated mailbox received the right subject, receivers and both files; report detail shows month-end figures, previous month, sender, receivers and the attempt; history lists files and email status; the PDF was rendered and checked page by page (tiles, comparison, trend chart, tables continuing across pages with headers, footers); Analytics Excel export downloaded; a regenerated report matched Analytics for the same month exactly; no script errors; scratch database removed |
 | In the browser (Phase 8) | ✅ | API with workers on, a scratch database seeded through the API: SLA column and states in the ticket list; a ticket showing first response Met and resolution Overdue; notification badge and page filled by the background worker ("New ticket", requester reply, then SLA breaches after the SLA worker's pass); clicking a notification opens the ticket and marks it read; Settings → SLA: saved a target, added a holiday, targets shown in business hours; no script or server errors; scratch database removed afterwards |
 
-**Total: 375/375 tests passing (343 server, 26 web, 6 desktop), plus the 39 deployment checks and the Windows app smoke test.**
+**Total: 376/376 tests passing (344 server, 26 web, 6 desktop; re-run with `npm run test:all` after the demo work), plus the 39 deployment checks and the Windows app smoke test.**
 
 ### Bugs found and fixed by tests
 
+- After Phase 12 (found while preparing the demo): "Overdue at month end" counted tickets due later in a month still in progress. Fixed and tested.
 - Phase 1: reserved column name `last_value`; deadlock in ticket numbering; MySQL 8 refusing password login without TLS.
 - Phase 12 (found by running the real stack):
   - **MySQL 8.4 refused the API's password sign-in without TLS** (`caching_sha2_password`). Fixed with TLS required to MySQL and verified against MySQL's CA. The server's refusal to fetch an RSA key over plain TCP was correct.
@@ -328,9 +379,13 @@ See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
 17. The ticket Details panel shows a forged sender's display name; the "Sender not verified" mark is in the conversation only.
 18. **The Windows installer isn't code-signed.** SmartScreen will warn until it is: a code-signing certificate (or Azure Trusted Signing) is needed. Installation was verified on the dev PC (Windows 11) with `apps/desktop/scripts/verify-install.ps1`; NexTicket 1.0.0 is installed there now (uninstall from Settings → Apps if not wanted).
 19. **Docker Engine was installed in the dev PC's WSL Ubuntu** (`docker.io`, `docker-compose-v2`, `docker-buildx`) to verify the stack. It's not needed for development; remove it with `sudo apt remove docker.io docker-compose-v2 docker-buildx`.
-20. Users & Teams admin screens (web) are not built: users are managed through the API (Phase 2). Admin-issued reset and invitation links can be completed in the web app since Phase 11.
+20. **Admin screens for users, departments and mailboxes are not built in the web app.** These are managed through the API (Phases 2 and 4).
+    - Until the screens exist, use `npm run admin` (tools/admin.mjs, see GETTING_STARTED step P).
+    - Invitation and reset links it issues are completed in the web app.
 
 ## Handover: what the owner does next
+
+The full order of work, with commands and expected output, is in **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**. In short:
 
 1. **Choose the server** in the fleet; then follow `docs/DEPLOYMENT.md`:
    - `init-secrets.sh`;
@@ -344,7 +399,7 @@ See `docs/DEPLOYMENT.md` and `docs/DESKTOP.md`.
    - code-sign `NexTicket-Setup.exe`;
    - check it on a staff PC (it installs per user, without administrator rights);
    - publish it in `DATA_DIR/desktop` for updates.
-5. **Optional follow-ups:**
-   - Users & Teams screens;
+5. **Follow-ups:**
+   - Users, departments and mailbox screens in the web app (recommended before a large rollout; `npm run admin` covers them until then);
    - an HttpOnly-cookie session for the web client;
    - showing the unverified-sender mark in the ticket Details panel.
