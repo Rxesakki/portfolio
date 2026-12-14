@@ -1,8 +1,0 @@
-[Unit]
-Description=Copy NexTicket backups to the off-site host
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/opt/nexticket/deploy/backup-offsite.sh

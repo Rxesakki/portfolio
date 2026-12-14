@@ -1,6 +1,0 @@
-# Test snapshots are compared byte for byte: keep LF on every checkout (Windows included).
-apps/server/test/__snapshots__/** text eol=lf
-# Deployment files run on Linux: keep LF even in a Windows checkout.
-*.sh text eol=lf
-Dockerfile text eol=lf
-deploy/** text eol=lf
